@@ -1,0 +1,725 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          'email' in request.auth.token &&
+          request.auth.token.email == 'ryanlabidi5@gmail.com'
+        )
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             data.preferredLanguage in ['it', 'en'] &&
+             data.role in ['player', 'admin'] &&
+             (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             data.ownedParcelsCount is int && data.ownedParcelsCount >= 0 &&
+             data.totalHourlyIncomeW is number && data.totalHourlyIncomeW >= 0 &&
+             (!('lastOpOfferId' in data) || data.lastOpOfferId == null || (data.lastOpOfferId is string && data.lastOpOfferId.size() <= 128)) &&
+             (!('lastOpListingId' in data) || data.lastOpListingId == null || (data.lastOpListingId is string && data.lastOpListingId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWallet(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.balanceW is number && data.balanceW >= 0 &&
+             (!('lastOpOfferId' in data) || data.lastOpOfferId == null || (data.lastOpOfferId is string && data.lastOpOfferId.size() <= 128)) &&
+             (!('lastOpListingId' in data) || data.lastOpListingId == null || (data.lastOpListingId is string && data.lastOpListingId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             (!('parcelId' in data) || data.parcelId == null || (data.parcelId is string && data.parcelId.size() <= 128)) &&
+             (!('relatedOfferId' in data) || data.relatedOfferId == null || (data.relatedOfferId is string && data.relatedOfferId.size() <= 128)) &&
+             (!('relatedListingId' in data) || data.relatedListingId == null || (data.relatedListingId is string && data.relatedListingId.size() <= 128)) &&
+             data.type in ['INITIAL_GRANT', 'PARCEL_PURCHASE', 'PARCEL_SALE', 'UPGRADE_EXPENSE', 'PASSIVE_INCOME', 'ADMIN_ADJUSTMENT'] &&
+             data.amountW is number &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidParcel(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ownerUsername is string && data.ownerUsername.size() >= 1 && data.ownerUsername.size() <= 40 &&
+             data.northLat is number && data.southLat is number &&
+             data.eastLng is number && data.westLng is number &&
+             data.northLat > data.southLat && data.eastLng > data.westLng &&
+             data.northLat <= 85 && data.southLat >= -85 &&
+             data.eastLng <= 180 && data.westLng >= -180 &&
+             data.areaSqMeters is number && data.areaSqMeters >= 100 && data.areaSqMeters <= 100000000 &&
+             data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120 &&
+             data.civilizationLevel is int && data.civilizationLevel >= 1 && data.civilizationLevel <= 20 &&
+             data.purchasePriceW is number && data.purchasePriceW >= 0 &&
+             data.currentGameValueW is number && data.currentGameValueW >= 0 &&
+             data.hourlyIncomeW is number && data.hourlyIncomeW >= 0 && data.hourlyIncomeW <= 200 &&
+             data.marketplaceStatus in ['NONE', 'LISTED'] &&
+             data.lastIncomeCalculatedAt is timestamp && data.lastIncomeCalculatedAt <= request.time &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidListing(data) {
+      return data.parcelId is string && data.parcelId.size() >= 1 && data.parcelId.size() <= 128 &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             (!('sellerUsername' in data) || data.sellerUsername == null || (data.sellerUsername is string && data.sellerUsername.size() <= 40)) &&
+             (!('locationName' in data) || data.locationName == null || (data.locationName is string && data.locationName.size() <= 120)) &&
+             (!('areaSqMeters' in data) || (data.areaSqMeters is number && data.areaSqMeters >= 100)) &&
+             (!('civilizationLevel' in data) || (data.civilizationLevel is int && data.civilizationLevel >= 1 && data.civilizationLevel <= 20)) &&
+             (!('hourlyIncomeW' in data) || (data.hourlyIncomeW is number && data.hourlyIncomeW >= 0)) &&
+             data.askingPriceW is number && data.askingPriceW > 0 &&
+             data.status in ['ACTIVE', 'SOLD', 'CANCELLED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOffer(data) {
+      return data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128 &&
+             data.parcelId is string && data.parcelId.size() >= 1 && data.parcelId.size() <= 128 &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+             (!('buyerUsername' in data) || data.buyerUsername == null || (data.buyerUsername is string && data.buyerUsername.size() <= 40)) &&
+             data.offeredPriceW is number && data.offeredPriceW > 0 &&
+             (!('counterPriceW' in data) || data.counterPriceW == null || (data.counterPriceW is number && data.counterPriceW > 0)) &&
+             data.status in ['PENDING', 'COUNTERED', 'ACCEPTED', 'REJECTED', 'CANCELLED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+             data.read is bool &&
+             (!('relatedId' in data) || data.relatedId == null || (data.relatedId is string && data.relatedId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCivilizationLevel(data) {
+      return data.level is int && data.level >= 1 && data.level <= 20 &&
+             data.nameIt is string && data.nameIt.size() >= 1 && data.nameIt.size() <= 60 &&
+             data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 60 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 12 &&
+             data.upgradeCostW is number && data.upgradeCostW >= 0 &&
+             data.hourlyIncomeW is number && data.hourlyIncomeW >= 0 &&
+             data.valueMultiplier is number && data.valueMultiplier >= 1 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGameSetting(data) {
+      return data.key is string && data.key.size() >= 1 && data.key.size() <= 80 &&
+             data.value is string && data.value.size() <= 500 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGeoZone(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.sourceAttribution is string && data.sourceAttribution.size() >= 1 && data.sourceAttribution.size() <= 300 &&
+             data.provisional is bool &&
+             data.populationWeight is number && data.populationWeight >= 0 &&
+             data.economicWeight is number && data.economicWeight >= 0 &&
+             data.accessibilityWeight is number && data.accessibilityWeight >= 0 &&
+             data.tourismWeight is number && data.tourismWeight >= 0 &&
+             data.infrastructureWeight is number && data.infrastructureWeight >= 0 &&
+             data.terrainWeight is number && data.terrainWeight >= 0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPassiveClaimWalletUpdate(userId) {
+      let profileExists = exists(/databases/$(database)/documents/playerProfiles/$(userId));
+      let profile = get(/databases/$(database)/documents/playerProfiles/$(userId)).data;
+      return isOwner(userId) &&
+             profileExists &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['balanceW', 'updatedAt']) &&
+             incoming().balanceW > existing().balanceW &&
+             profile.ownedParcelsCount > 0 &&
+             (incoming().balanceW - existing().balanceW) <= (profile.totalHourlyIncomeW * 720.0 + 1.0);
+    }
+
+    function isAuthorizedOfferAcceptance(offerId) {
+      let offer = get(/databases/$(database)/documents/offers/$(offerId)).data;
+      let afterOffer = getAfter(/databases/$(database)/documents/offers/$(offerId)).data;
+      return afterOffer.status == 'ACCEPTED' &&
+             ((offer.status == 'PENDING' && request.auth.uid == offer.sellerId) ||
+              (offer.status == 'COUNTERED' && request.auth.uid == offer.buyerId));
+    }
+
+    function isValidTradeWalletUpdate(userId) {
+      let offerId = incoming().lastOpOfferId;
+      let offer = get(/databases/$(database)/documents/offers/$(offerId)).data;
+      let price = offer.status == 'COUNTERED' ? offer.counterPriceW : offer.offeredPriceW;
+      return isValidId(offerId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['balanceW', 'lastOpOfferId', 'updatedAt']) &&
+             isAuthorizedOfferAcceptance(offerId) &&
+             (
+               (userId == offer.buyerId &&
+                (existing().balanceW - incoming().balanceW) >= (price - 0.05) &&
+                (existing().balanceW - incoming().balanceW) <= (price + 0.05)) ||
+               (userId == offer.sellerId &&
+                (incoming().balanceW - existing().balanceW) >= (price - 0.05) &&
+                (incoming().balanceW - existing().balanceW) <= (price + 0.05))
+             );
+    }
+
+    function isValidTradeProfileUpdate(userId) {
+      let offerId = incoming().lastOpOfferId;
+      let offer = get(/databases/$(database)/documents/offers/$(offerId)).data;
+      return isValidId(offerId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['ownedParcelsCount', 'totalHourlyIncomeW', 'lastOpOfferId', 'updatedAt']) &&
+             isAuthorizedOfferAcceptance(offerId) &&
+             (
+               (userId == offer.buyerId && incoming().ownedParcelsCount == existing().ownedParcelsCount + 1) ||
+               (userId == offer.sellerId && incoming().ownedParcelsCount == existing().ownedParcelsCount - 1)
+             );
+    }
+
+    function isValidParcelPurchaseDebit() {
+      let wBefore = get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceW;
+      let wAfter = getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceW;
+      return wAfter >= 0 &&
+             (wBefore - wAfter) >= (incoming().purchasePriceW - 0.05) &&
+             (wBefore - wAfter) <= (incoming().purchasePriceW + 0.05);
+    }
+
+    function isValidParcelUpgradeDebit() {
+      let wBefore = get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceW;
+      let wAfter = getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceW;
+      return wAfter >= 0 && wAfter < wBefore;
+    }
+
+    function isValidSaleBuyerDebit(buyerId) {
+      let wBefore = get(/databases/$(database)/documents/wallets/$(buyerId)).data.balanceW;
+      let wAfter = getAfter(/databases/$(database)/documents/wallets/$(buyerId)).data.balanceW;
+      return wAfter >= 0 &&
+             (wBefore - wAfter) >= (incoming().purchasePriceW - 0.05) &&
+             (wBefore - wAfter) <= (incoming().purchasePriceW + 0.05);
+    }
+
+    function isValidTradeTransactionCreate() {
+      let offerId = incoming().relatedOfferId;
+      let offer = get(/databases/$(database)/documents/offers/$(offerId)).data;
+      let afterOffer = getAfter(/databases/$(database)/documents/offers/$(offerId)).data;
+      return isValidId(offerId) &&
+             incoming().type in ['PARCEL_PURCHASE', 'PARCEL_SALE'] &&
+             afterOffer.status == 'ACCEPTED' &&
+             request.auth.uid in [offer.sellerId, offer.buyerId] &&
+             incoming().userId in [offer.sellerId, offer.buyerId];
+    }
+
+    function isValidTradeNotificationCreate() {
+      let offerId = incoming().relatedId;
+      let afterOffer = getAfter(/databases/$(database)/documents/offers/$(offerId)).data;
+      return isValidId(offerId) &&
+             incoming().userId in [afterOffer.sellerId, afterOffer.buyerId] &&
+             request.auth.uid in [afterOffer.sellerId, afterOffer.buyerId];
+    }
+
+    function isAuthorizedInstantListingBuy(listingId) {
+      let listing = get(/databases/$(database)/documents/listings/$(listingId)).data;
+      let afterListing = getAfter(/databases/$(database)/documents/listings/$(listingId)).data;
+      let afterParcel = getAfter(/databases/$(database)/documents/parcels/$(listing.parcelId)).data;
+      return listing.status == 'ACTIVE' &&
+             afterListing.status == 'SOLD' &&
+             listing.sellerId != request.auth.uid &&
+             afterParcel.ownerId == request.auth.uid &&
+             afterParcel.marketplaceStatus == 'NONE';
+    }
+
+    function isValidInstantBuyWalletUpdate(userId) {
+      let listingId = incoming().lastOpListingId;
+      let listing = get(/databases/$(database)/documents/listings/$(listingId)).data;
+      let price = listing.askingPriceW;
+      return isValidId(listingId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['balanceW', 'lastOpListingId', 'updatedAt']) &&
+             isAuthorizedInstantListingBuy(listingId) &&
+             (
+               (userId == request.auth.uid &&
+                (existing().balanceW - incoming().balanceW) >= (price - 0.05) &&
+                (existing().balanceW - incoming().balanceW) <= (price + 0.05)) ||
+               (userId == listing.sellerId &&
+                (incoming().balanceW - existing().balanceW) >= (price - 0.05) &&
+                (incoming().balanceW - existing().balanceW) <= (price + 0.05))
+             );
+    }
+
+    function isValidInstantBuyProfileUpdate(userId) {
+      let listingId = incoming().lastOpListingId;
+      let listing = get(/databases/$(database)/documents/listings/$(listingId)).data;
+      return isValidId(listingId) &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['ownedParcelsCount', 'totalHourlyIncomeW', 'lastOpListingId', 'updatedAt']) &&
+             isAuthorizedInstantListingBuy(listingId) &&
+             (
+               (userId == request.auth.uid && incoming().ownedParcelsCount == existing().ownedParcelsCount + 1) ||
+               (userId == listing.sellerId && incoming().ownedParcelsCount == existing().ownedParcelsCount - 1)
+             );
+    }
+
+    function isValidInstantBuyTransactionCreate() {
+      let listingId = incoming().relatedListingId;
+      let listing = get(/databases/$(database)/documents/listings/$(listingId)).data;
+      return isValidId(listingId) &&
+             incoming().type in ['PARCEL_PURCHASE', 'PARCEL_SALE'] &&
+             isAuthorizedInstantListingBuy(listingId) &&
+             incoming().userId in [listing.sellerId, request.auth.uid];
+    }
+
+    function isValidInstantBuyNotificationCreate() {
+      let listingId = incoming().relatedId;
+      let listing = get(/databases/$(database)/documents/listings/$(listingId)).data;
+      return isValidId(listingId) &&
+             isAuthorizedInstantListingBuy(listingId) &&
+             incoming().userId in [listing.sellerId, request.auth.uid];
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().role == 'player' &&
+                       incoming().keys().hasAll(['uid', 'username', 'preferredLanguage', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'avatarUrl', 'preferredLanguage', 'role', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) && (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().uid == existing().uid &&
+                           incoming().role == existing().role &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarUrl', 'preferredLanguage', 'onboardingCompleted', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /playerProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().ownedParcelsCount == 0 &&
+                       incoming().totalHourlyIncomeW == 0 &&
+                       incoming().keys().hasAll(['uid', 'username', 'ownedParcelsCount', 'totalHourlyIncomeW', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'avatarUrl', 'ownedParcelsCount', 'totalHourlyIncomeW', 'lastOpOfferId', 'lastOpListingId', 'createdAt', 'updatedAt']) &&
+                       isValidPlayerProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPlayerProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().ownedParcelsCount == existing().ownedParcelsCount &&
+                           incoming().totalHourlyIncomeW == existing().totalHourlyIncomeW &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatarUrl', 'updatedAt'])
+                         ) ||
+                         (
+                           isOwner(userId) &&
+                           incoming().ownedParcelsCount == existing().ownedParcelsCount + 1 &&
+                           incoming().totalHourlyIncomeW >= existing().totalHourlyIncomeW &&
+                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 10.0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['ownedParcelsCount', 'totalHourlyIncomeW', 'updatedAt'])
+                         ) ||
+                         (
+                           isOwner(userId) &&
+                           incoming().ownedParcelsCount == existing().ownedParcelsCount &&
+                           incoming().totalHourlyIncomeW > existing().totalHourlyIncomeW &&
+                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 100.0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['totalHourlyIncomeW', 'updatedAt'])
+                         ) ||
+                         (
+                           'lastOpOfferId' in incoming() &&
+                           isValidTradeProfileUpdate(userId)
+                         ) ||
+                         (
+                           'lastOpListingId' in incoming() &&
+                           isValidInstantBuyProfileUpdate(userId)
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // One-time client onboarding grant strictly fixed at 1000 W if not yet created.
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().balanceW == 1000 &&
+                       !exists(/databases/$(database)/documents/wallets/$(userId)) &&
+                       incoming().keys().hasAll(['userId', 'balanceW', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'balanceW', 'lastOpOfferId', 'lastOpListingId', 'createdAt', 'updatedAt']) &&
+                       isValidWallet(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidWallet(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['balanceW', 'updatedAt']) &&
+                           incoming().balanceW >= 0 &&
+                           incoming().balanceW < existing().balanceW
+                         ) ||
+                         isValidPassiveClaimWalletUpdate(userId) ||
+                         (
+                           'lastOpOfferId' in incoming() &&
+                           isValidTradeWalletUpdate(userId)
+                         ) ||
+                         (
+                           'lastOpListingId' in incoming() &&
+                           isValidInstantBuyWalletUpdate(userId)
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(transactionId) &&
+                       isValidTransaction(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'type', 'amountW', 'description', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'parcelId', 'relatedOfferId', 'relatedListingId', 'type', 'amountW', 'description', 'createdAt']) && (
+                         isAdmin() ||
+                         (
+                           incoming().userId == request.auth.uid &&
+                           incoming().type in ['PARCEL_PURCHASE', 'UPGRADE_EXPENSE'] &&
+                           incoming().amountW < 0 &&
+                           'parcelId' in incoming() &&
+                           isValidId(incoming().parcelId) &&
+                           existsAfter(/databases/$(database)/documents/parcels/$(incoming().parcelId))
+                         ) ||
+                         (
+                           incoming().userId == request.auth.uid &&
+                           incoming().type == 'PASSIVE_INCOME' &&
+                           incoming().amountW > 0 &&
+                           get(/databases/$(database)/documents/playerProfiles/$(request.auth.uid)).data.ownedParcelsCount > 0
+                         ) ||
+                         (
+                           'relatedOfferId' in incoming() &&
+                           isValidTradeTransactionCreate()
+                         ) ||
+                         (
+                           'relatedListingId' in incoming() &&
+                           isValidInstantBuyTransactionCreate()
+                         )
+                       );
+
+      allow update, delete: if isAdmin();
+    }
+
+    match /parcels/{parcelId} {
+      allow get: if isSignedIn() && isValidId(parcelId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(parcelId) &&
+                       isValidParcel(incoming()) &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'ownerUsername', 'northLat', 'southLat', 'eastLng', 'westLng',
+                         'areaSqMeters', 'locationName', 'civilizationLevel', 'purchasePriceW',
+                         'currentGameValueW', 'hourlyIncomeW', 'marketplaceStatus',
+                         'lastIncomeCalculatedAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'ownerUsername', 'northLat', 'southLat', 'eastLng', 'westLng',
+                         'areaSqMeters', 'locationName', 'civilizationLevel', 'purchasePriceW',
+                         'currentGameValueW', 'hourlyIncomeW', 'marketplaceStatus',
+                         'lastIncomeCalculatedAt', 'createdAt', 'updatedAt'
+                       ]) && (
+                         isAdmin() ||
+                         (
+                           incoming().ownerId == request.auth.uid &&
+                           incoming().civilizationLevel == 1 &&
+                           incoming().marketplaceStatus == 'NONE' &&
+                           incoming().purchasePriceW >= 1.0 &&
+                           incoming().hourlyIncomeW > 0 &&
+                           incoming().hourlyIncomeW <= 10.0 &&
+                           isValidParcelPurchaseDebit()
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(parcelId) &&
+                       isValidParcel(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().civilizationLevel == existing().civilizationLevel + 1 &&
+                           incoming().civilizationLevel <= 20 &&
+                           incoming().hourlyIncomeW > existing().hourlyIncomeW &&
+                           incoming().currentGameValueW >= existing().currentGameValueW &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['civilizationLevel', 'hourlyIncomeW', 'currentGameValueW', 'updatedAt']) &&
+                           isValidParcelUpgradeDebit()
+                         ) ||
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().lastIncomeCalculatedAt >= existing().lastIncomeCalculatedAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['lastIncomeCalculatedAt', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().ownerId == existing().ownerId &&
+                           incoming().marketplaceStatus in ['NONE', 'LISTED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['marketplaceStatus', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().marketplaceStatus == 'LISTED' &&
+                           incoming().marketplaceStatus == 'NONE' &&
+                           incoming().ownerId != existing().ownerId &&
+                           incoming().civilizationLevel == existing().civilizationLevel &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'ownerUsername', 'marketplaceStatus', 'purchasePriceW', 'updatedAt']) &&
+                           (existing().ownerId == request.auth.uid || incoming().ownerId == request.auth.uid) &&
+                           isValidSaleBuyerDebit(incoming().ownerId)
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /listings/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       isValidListing(incoming()) &&
+                       incoming().keys().hasAll(['parcelId', 'sellerId', 'askingPriceW', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'parcelId', 'sellerId', 'sellerUsername', 'locationName',
+                         'areaSqMeters', 'civilizationLevel', 'hourlyIncomeW',
+                         'askingPriceW', 'status', 'createdAt', 'updatedAt'
+                       ]) && (
+                         isAdmin() ||
+                         (
+                           incoming().sellerId == request.auth.uid &&
+                           incoming().status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.ownerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.marketplaceStatus == 'LISTED'
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       isValidListing(incoming()) &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().parcelId == existing().parcelId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           existing().status == 'ACTIVE' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && (
+                             (
+                               existing().sellerId == request.auth.uid &&
+                               incoming().status == 'CANCELLED' &&
+                               getAfter(/databases/$(database)/documents/parcels/$(existing().parcelId)).data.marketplaceStatus == 'NONE'
+                             ) ||
+                             (
+                               incoming().status == 'SOLD' &&
+                               getAfter(/databases/$(database)/documents/parcels/$(existing().parcelId)).data.marketplaceStatus == 'NONE' &&
+                               getAfter(/databases/$(database)/documents/parcels/$(existing().parcelId)).data.ownerId != existing().sellerId
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /offers/{offerId} {
+      allow get: if isSignedIn() && isValidId(offerId) && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.sellerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.sellerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       isValidOffer(incoming()) &&
+                       incoming().keys().hasAll(['listingId', 'parcelId', 'sellerId', 'buyerId', 'offeredPriceW', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'listingId', 'parcelId', 'sellerId', 'buyerId', 'buyerUsername',
+                         'offeredPriceW', 'counterPriceW', 'status', 'createdAt', 'updatedAt'
+                       ]) && (
+                         isAdmin() ||
+                         (
+                           incoming().buyerId == request.auth.uid &&
+                           incoming().buyerId != incoming().sellerId &&
+                           incoming().status == 'PENDING' &&
+                           get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId &&
+                           get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceW >= incoming().offeredPriceW
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       isValidOffer(incoming()) &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().parcelId == existing().parcelId &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().buyerId == existing().buyerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (
+                           (request.auth.uid == existing().sellerId || request.auth.uid == existing().buyerId) &&
+                           existing().status in ['PENDING', 'COUNTERED'] &&
+                           incoming().status == 'REJECTED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         (
+                           request.auth.uid == existing().sellerId &&
+                           existing().status == 'PENDING' &&
+                           incoming().status == 'COUNTERED' &&
+                           incoming().counterPriceW is number && incoming().counterPriceW > 0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'counterPriceW', 'updatedAt'])
+                         ) ||
+                         (
+                           ((existing().status == 'PENDING' && request.auth.uid == existing().sellerId) ||
+                            (existing().status == 'COUNTERED' && request.auth.uid == existing().buyerId)) &&
+                           incoming().status == 'ACCEPTED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                           getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'SOLD'
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /civilizationLevels/{levelId} {
+      allow get: if isSignedIn() && isValidId(levelId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(levelId) && isValidCivilizationLevel(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /gameSettings/{settingKey} {
+      allow get: if isSignedIn() && isValidId(settingKey);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(settingKey) && isValidGameSetting(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /geoZones/{zoneId} {
+      allow get: if isSignedIn() && isValidId(zoneId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(zoneId) && isValidGeoZone(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'type', 'title', 'message', 'read', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'type', 'title', 'message', 'read', 'relatedId', 'createdAt', 'updatedAt']) &&
+                       incoming().read == false && (
+                         isAdmin() ||
+                         incoming().userId == request.auth.uid ||
+                         ('relatedId' in incoming() && isValidTradeNotificationCreate()) ||
+                         ('relatedId' in incoming() && isValidInstantBuyNotificationCreate())
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) && (
+                         isAdmin() ||
+                         (
+                           resource.data.userId == request.auth.uid &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+  }
+}

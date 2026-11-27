@@ -1,0 +1,6 @@
+{
+  "name": "WORLDLOT",
+  "description": "WORLDLOT — The world is yours. A native Android multiplayer virtual real-estate strategy game based on real Earth geography.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

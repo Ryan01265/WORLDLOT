@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account preferences and role metadata. Clients must write FieldValue.serverTimestamp() for createdAt and updatedAt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "username": { "type": "string", "description": "Player display name" },
+        "avatarUrl": { "type": "string", "description": "Optional avatar photo URL" },
+        "preferredLanguage": { "type": "string", "enum": ["it", "en"] },
+        "role": { "type": "string", "enum": ["player", "admin"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "preferredLanguage", "role", "createdAt", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Publicly visible player statistics without PII. Clients must write FieldValue.serverTimestamp() for timestamps.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "ownedParcelsCount": { "type": "integer" },
+        "totalHourlyIncomeW": { "type": "number" },
+        "lastOpOfferId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "ownedParcelsCount", "totalHourlyIncomeW", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Server-authoritative internal W currency balance for a player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "balanceW": { "type": "number" },
+        "lastOpOfferId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "balanceW", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable W currency ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "parcelId": { "type": "string" },
+        "relatedOfferId": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": ["INITIAL_GRANT", "PARCEL_PURCHASE", "PARCEL_SALE", "UPGRADE_EXPENSE", "PASSIVE_INCOME", "ADMIN_ADJUSTMENT"]
+        },
+        "amountW": { "type": "number" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amountW", "description", "createdAt"]
+    },
+    "Parcel": {
+      "title": "Parcel",
+      "description": "Virtual geographic land parcel owned by a single player.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerUsername": { "type": "string" },
+        "northLat": { "type": "number" },
+        "southLat": { "type": "number" },
+        "eastLng": { "type": "number" },
+        "westLng": { "type": "number" },
+        "areaSqMeters": { "type": "number" },
+        "locationName": { "type": "string" },
+        "civilizationLevel": { "type": "integer" },
+        "purchasePriceW": { "type": "number" },
+        "currentGameValueW": { "type": "number" },
+        "hourlyIncomeW": { "type": "number" },
+        "marketplaceStatus": { "type": "string", "enum": ["NONE", "LISTED"] },
+        "lastIncomeCalculatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "northLat", "southLat", "eastLng", "westLng",
+        "areaSqMeters", "locationName", "civilizationLevel",
+        "purchasePriceW", "currentGameValueW", "hourlyIncomeW",
+        "marketplaceStatus", "lastIncomeCalculatedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Marketplace listing for a player-owned parcel.",
+      "type": "object",
+      "properties": {
+        "parcelId": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerUsername": { "type": "string" },
+        "locationName": { "type": "string" },
+        "areaSqMeters": { "type": "number" },
+        "civilizationLevel": { "type": "integer" },
+        "hourlyIncomeW": { "type": "number" },
+        "askingPriceW": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SOLD", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["parcelId", "sellerId", "askingPriceW", "status", "createdAt", "updatedAt"]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Buyer offer or seller counteroffer on an active marketplace listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "parcelId": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "buyerId": { "type": "string" },
+        "buyerUsername": { "type": "string" },
+        "offeredPriceW": { "type": "number" },
+        "counterPriceW": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "COUNTERED", "ACCEPTED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "parcelId", "sellerId", "buyerId", "offeredPriceW", "status", "createdAt", "updatedAt"]
+    },
+    "CivilizationLevel": {
+      "title": "CivilizationLevel",
+      "description": "Configurable metadata for each of the 20 parcel civilization levels.",
+      "type": "object",
+      "properties": {
+        "level": { "type": "integer" },
+        "nameIt": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "upgradeCostW": { "type": "number" },
+        "hourlyIncomeW": { "type": "number" },
+        "valueMultiplier": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["level", "nameIt", "nameEn", "colorHex", "upgradeCostW", "hourlyIncomeW", "valueMultiplier", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for purchases, sales, offers, upgrades, and passive income.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "relatedId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "message", "read", "createdAt", "updatedAt"]
+    },
+    "GameSetting": {
+      "title": "GameSetting",
+      "description": "Configurable global economy, pricing, and map provider settings.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "value": { "type": "string" },
+        "description": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "value", "description", "updatedAt"]
+    },
+    "GeoZone": {
+      "title": "GeoZone",
+      "description": "Configurable geographic valuation weights and dataset attribution metadata.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "sourceAttribution": { "type": "string" },
+        "provisional": { "type": "boolean" },
+        "populationWeight": { "type": "number" },
+        "economicWeight": { "type": "number" },
+        "accessibilityWeight": { "type": "number" },
+        "tourismWeight": { "type": "number" },
+        "infrastructureWeight": { "type": "number" },
+        "terrainWeight": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sourceAttribution", "provisional", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account settings and role."
+    },
+    "/playerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public player profile stats without PII."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Server-authoritative user W balance."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Server-authoritative W transaction ledger."
+    },
+    "/parcels/{parcelId}": {
+      "schema": { "$ref": "#/entities/Parcel" },
+      "description": "Owned virtual land parcels with geodesic boundaries."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Marketplace parcel listings."
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/Offer" },
+      "description": "Offers and counteroffers on marketplace listings."
+    },
+    "/civilizationLevels/{levelId}": {
+      "schema": { "$ref": "#/entities/CivilizationLevel" },
+      "description": "20 configurable civilization levels."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped in-app notifications."
+    },
+    "/gameSettings/{settingKey}": {
+      "schema": { "$ref": "#/entities/GameSetting" },
+      "description": "Admin-configurable economy and map parameters."
+    },
+    "/geoZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/GeoZone" },
+      "description": "Geographic valuation factors and attribution."
+    }
+  }
+}
