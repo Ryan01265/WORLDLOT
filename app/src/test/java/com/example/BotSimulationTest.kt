@@ -69,4 +69,27 @@ class BotSimulationTest {
             }
         }
     }
+
+    @Test
+    fun dynamicExpansionGenerator_createsValidNonOverlappingParcels() {
+        val occupied = BotSimulation.bots.flatMap { it.parcels }.map { it.buildGeometry() }.toMutableList()
+        occupied += BotSimulation.expansionSpots.map { it.buildGeometry() }
+        val claimedIds = (
+            BotSimulation.bots.flatMap { it.parcels }.map { it.parcelId } +
+                BotSimulation.expansionSpots.map { "bot_p_${it.spotId}" }
+            ).toMutableSet()
+
+        val rng = kotlin.random.Random(42L)
+        repeat(20) {
+            val spot = BotSimulation.findAvailableNewSpot(occupied, claimedIds, rng)
+            assertTrue("Expected non-null dynamic spot at iteration $it", spot != null)
+            val geom = spot!!.buildGeometry()
+            val area = GeoMath.computeGeodesicAreaSqMeters(geom)
+            assertTrue(area in EconomyConfig.MIN_PARCEL_AREA_SQM..EconomyConfig.MAX_PARCEL_AREA_SQM)
+            assertTrue(spot.locationName.isNotBlank())
+            assertTrue("Dynamic spot must not overlap existing parcels", occupied.none { GeoMath.overlaps(geom, it) })
+            occupied += geom
+            claimedIds += "bot_p_${spot.spotId}"
+        }
+    }
 }
