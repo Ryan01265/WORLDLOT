@@ -69,7 +69,9 @@ fun AdminScreen(
     onUpdateSetting: (String, String, String) -> Unit,
     onUpdateCivilizationLevel: (CivilizationLevelConfig) -> Unit,
     onAdjustUserWallet: (String, Double, String) -> Unit,
-    onUpdateGeoZone: (GeoZoneConfig) -> Unit
+    onUpdateGeoZone: (GeoZoneConfig) -> Unit,
+    onSeedBots: () -> Unit,
+    onRunBotTurn: () -> Unit
 ) {
     val strings = LocalStrings.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -211,6 +213,77 @@ fun AdminScreen(
                                         .testTag("admin_seed_config_button")
                                 ) {
                                     Text(strings.seedDefaultConfigButton, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        val activeBotsCount = uiState.playerDirectory.count { it.uid.startsWith("bot_") }
+                        val botParcelsCount = uiState.allParcels.count { it.ownerId.startsWith("bot_") }
+                        item {
+                            WorldlotCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                accentColor = VioletAccent
+                            ) {
+                                Text(
+                                    text = strings.adminBotsSectionTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = strings.adminBotsSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AdminStatBox(
+                                        label = strings.adminTabUsers,
+                                        value = "$activeBotsCount / 10",
+                                        color = VioletAccent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AdminStatBox(
+                                        label = strings.adminTabParcels,
+                                        value = botParcelsCount.toString(),
+                                        color = CyanAccent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onSeedBots,
+                                        enabled = !uiState.isActionRunning,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.2.dp, CyanAccent),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanAccent),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("admin_seed_bots_button")
+                                    ) {
+                                        Text(strings.adminSeedBotsButton, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Button(
+                                        onClick = onRunBotTurn,
+                                        enabled = !uiState.isActionRunning,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = VioletAccent,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("admin_run_bot_turn_button")
+                                    ) {
+                                        Text(strings.adminRunBotTurnButton, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }

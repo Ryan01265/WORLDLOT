@@ -106,6 +106,7 @@ data class WorldlotUiState(
 
 private data class LocalInteractionState(
     val isInitializing: Boolean = true,
+    val initError: String? = null,
     val isServerAdmin: Boolean = false,
     val adminUsers: List<UserProfile> = emptyList(),
     val adminTransactions: List<WalletTransaction> = emptyList(),
@@ -205,8 +206,8 @@ class WorldlotViewModel(
         val dbGeoZones = (config.second as? StreamState.Ready<List<GeoZoneConfig>>)?.value.orEmpty()
 
         WorldlotUiState(
-            isInitializing = local.isInitializing && user == null && firstError == null,
-            streamError = firstError?.message,
+            isInitializing = local.isInitializing && user == null && firstError == null && local.initError == null,
+            streamError = local.initError ?: firstError?.message,
             userProfile = user,
             wallet = wallet,
             transactions = txs,
@@ -240,10 +241,20 @@ class WorldlotViewModel(
     )
 
     init {
+        retryInitialization()
+    }
+
+    fun retryInitialization() {
         viewModelScope.launch {
-            repository.ensurePlayerInitialized(AppLanguage.DEFAULT.code)
+            _localState.update { it.copy(isInitializing = true, initError = null) }
+            val initResult = repository.ensurePlayerInitialized(AppLanguage.DEFAULT.code)
+            if (initResult.isFailure) {
+                val msg = initResult.exceptionOrNull()?.localizedMessage ?: "Account initialization failed"
+                _localState.update { it.copy(isInitializing = false, initError = msg) }
+                return@launch
+            }
             val isAdmin = repository.checkIsServerAdmin(currentUserId)
-            _localState.update { it.copy(isInitializing = false, isServerAdmin = isAdmin) }
+            _localState.update { it.copy(isInitializing = false, initError = null, isServerAdmin = isAdmin) }
             if (isAdmin) {
                 repository.adminEnsureSeededIfMissing()
                 loadAdminData()
@@ -565,6 +576,35 @@ class WorldlotViewModel(
                     snackbarMessage = if (res.isSuccess) "GEO_ZONE_SAVED" else (res.exceptionOrNull()?.localizedMessage ?: "Error")
                 )
             }
+        }
+    }
+
+    fun adminSeedBots() {
+        viewModelScope.launch {
+            _localState.update { it.copy(isActionRunning = true) }
+            val res = repository.adminSeedBotsIfMissing()
+            _localState.update {
+                it.copy(
+                    isActionRunning = false,
+                    snackbarMessage = if (res.isSuccess) "BOTS_SEEDED" else (res.exceptionOrNull()?.localizedMessage ?: "Error")
+                )
+            }
+            if (res.isSuccess) loadAdminData()
+        }
+    }
+
+    fun adminRunBotTurn() {
+        val lang = uiState.value.activeLanguage
+        viewModelScope.launch {
+            _localState.update { it.copy(isActionRunning = true) }
+            val res = repository.adminRunBotTurn(lang)
+            _localState.update {
+                it.copy(
+                    isActionRunning = false,
+                    snackbarMessage = if (res.isSuccess) "BOT_TURN_DONE" else (res.exceptionOrNull()?.localizedMessage ?: "Error")
+                )
+            }
+            if (res.isSuccess) loadAdminData()
         }
     }
 }

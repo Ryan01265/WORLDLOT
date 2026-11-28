@@ -199,7 +199,7 @@ private fun AuthenticatedWorldlotApp(
             uiState.streamError != null -> {
                 ErrorStateView(
                     message = "${activeStrings.errorPrefix}${uiState.streamError}",
-                    onRetry = { viewModel.loadAdminData() }
+                    onRetry = { viewModel.retryInitialization() }
                 )
             }
             uiState.shouldShowOnboarding -> {
@@ -252,6 +252,8 @@ private fun MainWorldlotShell(
             "OFFER_SUBMITTED" -> "${strings.makeOfferButton} ✓"
             "OFFER_UPDATED" -> "✓"
             "ADMIN_SEEDED" -> "✓"
+            "BOTS_SEEDED" -> "${strings.adminSeedBotsButton} ✓"
+            "BOT_TURN_DONE" -> "${strings.adminRunBotTurnButton} ✓"
             "SETTING_SAVED", "LEVEL_SAVED" -> "${strings.saveSettingButton} ✓"
             else -> code
         }
@@ -548,7 +550,9 @@ private fun MainWorldlotShell(
                                 onAdjustUserWallet = { uid, delta, reason ->
                                     viewModel.adminAdjustUserWallet(uid, delta, reason)
                                 },
-                                onUpdateGeoZone = { zone -> viewModel.adminUpdateGeoZone(zone) }
+                                onUpdateGeoZone = { zone -> viewModel.adminUpdateGeoZone(zone) },
+                                onSeedBots = { viewModel.adminSeedBots() },
+                                onRunBotTurn = { viewModel.adminRunBotTurn() }
                             )
                         }
                     }

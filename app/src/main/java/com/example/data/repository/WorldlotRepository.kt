@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.core.bots.BotSimulation
 import com.example.core.economy.EconomyConfig
 import com.example.core.geo.GeoMath
 import com.example.core.geo.ParcelGeometry
@@ -72,12 +73,18 @@ class WorldlotRepository(
     suspend fun ensurePlayerInitialized(defaultLanguageCode: String): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Unauthenticated"))
         val uid = user.uid
-        val displayName = user.displayName?.takeIf { it.isNotBlank() }?.take(40)
-            ?: user.email?.substringBefore("@")?.take(40)?.ifBlank { "Player" }
+        val rawName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(40)
+            ?: user.email?.substringBefore("@")?.trim()?.take(40)?.ifBlank { "Player" }
             ?: "Player"
+        val displayName = if (rawName.length < 2) "${rawName}_".padEnd(2, '0') else rawName
+        val safeLang = if (defaultLanguageCode in listOf("it", "en")) defaultLanguageCode else AppLanguage.DEFAULT.code
         val photoUrl = user.photoUrl?.toString()?.take(500).orEmpty()
 
         return try {
+            try {
+                user.getIdToken(false).await()
+            } catch (_: Exception) {
+            }
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             if (!userSnap.exists()) {
@@ -85,7 +92,7 @@ class WorldlotRepository(
                     "uid" to uid,
                     "username" to displayName,
                     "avatarUrl" to photoUrl,
-                    "preferredLanguage" to defaultLanguageCode,
+                    "preferredLanguage" to safeLang,
                     "role" to "player",
                     "onboardingCompleted" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -474,14 +481,510 @@ class WorldlotRepository(
                 currentMapStyle == "https://tiles.openfreemap.org/styles/dark"
             if (needsSeed) {
                 adminSeedDefaultConfig().getOrThrow()
-                Result.success(true)
-            } else {
-                Result.success(false)
             }
+
+            val seededBotsCount = adminSeedBotsIfMissing().getOrDefault(0)
+
+            // Auto-advance bot world simulation if > 4 hours since last bot tick
+            val lastTickMs = settingsSnap.documents.firstOrNull { it.id == "bots_last_tick_ms" }
+                ?.getString("value")?.toLongOrNull() ?: 0L
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastTickMs > 4L * 3_600_000L) {
+                adminRunBotTurn(AppLanguage.DEFAULT)
+            }
+
+            Result.success(needsSeed || seededBotsCount > 0)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "adminEnsureSeededIfMissing")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSeedBotsIfMissing(): Result<Int> {
+        return try {
+            requireUserId()
+            val existingParcelsSnap = db.collection("parcels").get().await()
+            val existingProfilesSnap = db.collection("playerProfiles").get().await()
+            val existingUsersSnap = db.collection("users").get().await()
+            val existingWalletsSnap = db.collection("wallets").get().await()
+            val existingListingsSnap = db.collection("listings").get().await()
+            val levelsSnap = db.collection("civilizationLevels").get().await()
+
+            val levels = levelsSnap.toObjects(CivilizationLevelConfig::class.java)
+                .takeIf { it.size == 20 } ?: EconomyConfig.defaultCivilizationLevels
+
+            val existingParcelIds = existingParcelsSnap.documents.map { it.id }.toMutableSet()
+            val allParcelsList = existingParcelsSnap.toObjects(Parcel::class.java).toMutableList()
+            val existingProfileIds = existingProfilesSnap.documents.map { it.id }.toSet()
+            val existingUserIds = existingUsersSnap.documents.map { it.id }.toSet()
+            val existingWalletIds = existingWalletsSnap.documents.map { it.id }.toSet()
+            val existingListingIds = existingListingsSnap.documents.map { it.id }.toSet()
+
+            var writeOps = 0
+            val batch = db.batch()
+            val now = FieldValue.serverTimestamp()
+
+            for (bot in BotSimulation.bots) {
+                val botParcelsNow = allParcelsList.filter { it.ownerId == bot.uid }.toMutableList()
+
+                if (bot.uid !in existingUserIds) {
+                    batch.set(
+                        db.collection("users").document(bot.uid),
+                        mapOf(
+                            "uid" to bot.uid,
+                            "username" to bot.username,
+                            "avatarUrl" to "",
+                            "preferredLanguage" to "it",
+                            "role" to "player",
+                            "onboardingCompleted" to true,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    writeOps++
+                }
+
+                if (bot.uid !in existingWalletIds) {
+                    batch.set(
+                        db.collection("wallets").document(bot.uid),
+                        mapOf(
+                            "userId" to bot.uid,
+                            "balanceW" to bot.startingBalanceW,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    writeOps++
+                }
+
+                for (seed in bot.parcels) {
+                    if (seed.parcelId in existingParcelIds) continue
+                    val geom = seed.buildGeometry()
+                    if (allParcelsList.any { GeoMath.overlaps(geom, it.toGeometry()) }) continue
+
+                    val areaSqM = round2(GeoMath.computeGeodesicAreaSqMeters(geom))
+                    val lvlCfg = levels.firstOrNull { it.level == seed.civilizationLevel }
+                        ?: levels.first()
+                    val basePurchaseW = round2(
+                        EconomyConfig.estimateParcelPriceW(
+                            areaSqMeters = areaSqM,
+                            basePriceW = EconomyConfig.BASE_REFERENCE_PRICE_W,
+                            standardAreaSqMeters = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM,
+                            geoMultiplier = seed.geoMultiplier
+                        )
+                    ).coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
+                    val currentValueW = round2(basePurchaseW * lvlCfg.valueMultiplier)
+                    val status = if (seed.listForSale && seed.listingId != null && seed.listingId !in existingListingIds) {
+                        "LISTED"
+                    } else {
+                        "NONE"
+                    }
+
+                    val parcelRef = db.collection("parcels").document(seed.parcelId)
+                    batch.set(
+                        parcelRef,
+                        mapOf(
+                            "ownerId" to bot.uid,
+                            "ownerUsername" to bot.username,
+                            "northLat" to geom.northLat,
+                            "southLat" to geom.southLat,
+                            "eastLng" to geom.eastLng,
+                            "westLng" to geom.westLng,
+                            "areaSqMeters" to areaSqM,
+                            "locationName" to seed.locationName,
+                            "civilizationLevel" to seed.civilizationLevel,
+                            "purchasePriceW" to basePurchaseW,
+                            "currentGameValueW" to currentValueW,
+                            "hourlyIncomeW" to lvlCfg.hourlyIncomeW,
+                            "marketplaceStatus" to status,
+                            "lastIncomeCalculatedAt" to now,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    existingParcelIds += seed.parcelId
+                    val createdModel = Parcel(
+                        parcelId = seed.parcelId,
+                        ownerId = bot.uid,
+                        ownerUsername = bot.username,
+                        northLat = geom.northLat,
+                        southLat = geom.southLat,
+                        eastLng = geom.eastLng,
+                        westLng = geom.westLng,
+                        areaSqMeters = areaSqM,
+                        locationName = seed.locationName,
+                        civilizationLevel = seed.civilizationLevel,
+                        purchasePriceW = basePurchaseW,
+                        currentGameValueW = currentValueW,
+                        hourlyIncomeW = lvlCfg.hourlyIncomeW,
+                        marketplaceStatus = status
+                    )
+                    allParcelsList += createdModel
+                    botParcelsNow += createdModel
+                    writeOps++
+
+                    if (status == "LISTED" && seed.listingId != null) {
+                        val askingW = round2(currentValueW * seed.listingPriceMultiplier)
+                            .coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
+                        batch.set(
+                            db.collection("listings").document(seed.listingId),
+                            mapOf(
+                                "parcelId" to seed.parcelId,
+                                "sellerId" to bot.uid,
+                                "sellerUsername" to bot.username,
+                                "locationName" to seed.locationName,
+                                "areaSqMeters" to areaSqM,
+                                "civilizationLevel" to seed.civilizationLevel,
+                                "hourlyIncomeW" to lvlCfg.hourlyIncomeW,
+                                "askingPriceW" to askingW,
+                                "status" to "ACTIVE",
+                                "createdAt" to now,
+                                "updatedAt" to now
+                            )
+                        )
+                        writeOps++
+                    }
+                }
+
+                if (bot.uid !in existingProfileIds || writeOps > 0) {
+                    val count = botParcelsNow.size.toLong()
+                    val totalIncome = round2(botParcelsNow.sumOf { it.hourlyIncomeW })
+                    batch.set(
+                        db.collection("playerProfiles").document(bot.uid),
+                        mapOf(
+                            "uid" to bot.uid,
+                            "username" to bot.username,
+                            "avatarUrl" to "",
+                            "ownedParcelsCount" to count,
+                            "totalHourlyIncomeW" to totalIncome,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    writeOps++
+                }
+            }
+
+            if (writeOps > 0) {
+                batch.commit().await()
+            }
+            Result.success(writeOps)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "adminSeedBotsIfMissing")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminRunBotTurn(language: AppLanguage): Result<Int> {
+        return try {
+            requireUserId()
+            adminSeedBotsIfMissing().getOrThrow()
+
+            val parcelsSnap = db.collection("parcels").get().await()
+            val listingsSnap = db.collection("listings").get().await()
+            val walletsSnap = db.collection("wallets").get().await()
+            val profilesSnap = db.collection("playerProfiles").get().await()
+            val levelsSnap = db.collection("civilizationLevels").get().await()
+
+            val levels = levelsSnap.toObjects(CivilizationLevelConfig::class.java)
+                .takeIf { it.size == 20 } ?: EconomyConfig.defaultCivilizationLevels
+            val parcels = parcelsSnap.toObjects(Parcel::class.java).toMutableList()
+            val listings = listingsSnap.toObjects(MarketplaceListing::class.java)
+            val walletBalances = walletsSnap.documents.associate {
+                it.id to (it.getDouble("balanceW") ?: 0.0)
+            }.toMutableMap()
+            val profilesById = profilesSnap.toObjects(PlayerProfile::class.java).associateBy { it.uid }
+
+            val batch = db.batch()
+            val now = FieldValue.serverTimestamp()
+            var actions = 0
+            val botIds = BotSimulation.bots.map { it.uid }.toSet()
+            val touchedParcelIds = mutableSetOf<String>()
+            val dirtyBotWallets = mutableSetOf<String>()
+            val dirtyBotProfiles = mutableSetOf<String>()
+
+            // 1. Upgrade up to 2 bot parcels
+            val upgradableBotParcels = parcels
+                .filter { it.ownerId in botIds && !it.listedForSale && it.civilizationLevel < 15L }
+                .shuffled()
+            var upgradesDone = 0
+            for (parcel in upgradableBotParcels) {
+                if (upgradesDone >= 2) break
+                val nextLvl = parcel.civilizationLevel + 1L
+                val nextCfg = levels.firstOrNull { it.level == nextLvl } ?: continue
+                val botBal = walletBalances[parcel.ownerId] ?: 0.0
+                if (botBal < nextCfg.upgradeCostW) continue
+
+                walletBalances[parcel.ownerId] = round2(botBal - nextCfg.upgradeCostW)
+                dirtyBotWallets += parcel.ownerId
+                dirtyBotProfiles += parcel.ownerId
+                touchedParcelIds += parcel.parcelId
+                val newValue = maxOf(parcel.currentGameValueW, round2(parcel.purchasePriceW * nextCfg.valueMultiplier))
+
+                batch.update(
+                    db.collection("parcels").document(parcel.parcelId),
+                    mapOf(
+                        "civilizationLevel" to nextLvl,
+                        "hourlyIncomeW" to nextCfg.hourlyIncomeW,
+                        "currentGameValueW" to newValue,
+                        "updatedAt" to now
+                    )
+                )
+                val idx = parcels.indexOfFirst { it.parcelId == parcel.parcelId }
+                if (idx >= 0) {
+                    parcels[idx] = parcel.copy(
+                        civilizationLevel = nextLvl,
+                        hourlyIncomeW = nextCfg.hourlyIncomeW,
+                        currentGameValueW = newValue
+                    )
+                }
+                upgradesDone++
+                actions++
+            }
+
+            // 2. Claim 1 available non-overlapping expansion parcel for an active bot
+            val availableSpot = BotSimulation.expansionSpots.firstOrNull { spot ->
+                val pId = "bot_p_${spot.spotId}"
+                val geom = spot.buildGeometry()
+                parcels.none { it.parcelId == pId } &&
+                    parcels.none { GeoMath.overlaps(geom, it.toGeometry()) }
+            }
+            if (availableSpot != null) {
+                val geom = availableSpot.buildGeometry()
+                val areaSqM = round2(GeoMath.computeGeodesicAreaSqMeters(geom))
+                val priceW = round2(
+                    EconomyConfig.estimateParcelPriceW(
+                        areaSqM,
+                        EconomyConfig.BASE_REFERENCE_PRICE_W,
+                        EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM,
+                        availableSpot.geoMultiplier
+                    )
+                ).coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
+                val buyerBot = BotSimulation.bots.shuffled().firstOrNull { (walletBalances[it.uid] ?: 0.0) >= priceW }
+                if (buyerBot != null) {
+                    val lvl1 = levels.first()
+                    walletBalances[buyerBot.uid] = round2((walletBalances[buyerBot.uid] ?: 0.0) - priceW)
+                    dirtyBotWallets += buyerBot.uid
+                    dirtyBotProfiles += buyerBot.uid
+                    val pId = "bot_p_${availableSpot.spotId}"
+                    touchedParcelIds += pId
+
+                    batch.set(
+                        db.collection("parcels").document(pId),
+                        mapOf(
+                            "ownerId" to buyerBot.uid,
+                            "ownerUsername" to buyerBot.username,
+                            "northLat" to geom.northLat,
+                            "southLat" to geom.southLat,
+                            "eastLng" to geom.eastLng,
+                            "westLng" to geom.westLng,
+                            "areaSqMeters" to areaSqM,
+                            "locationName" to availableSpot.locationName,
+                            "civilizationLevel" to 1L,
+                            "purchasePriceW" to priceW,
+                            "currentGameValueW" to priceW,
+                            "hourlyIncomeW" to lvl1.hourlyIncomeW,
+                            "marketplaceStatus" to "NONE",
+                            "lastIncomeCalculatedAt" to now,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    parcels += Parcel(
+                        parcelId = pId,
+                        ownerId = buyerBot.uid,
+                        ownerUsername = buyerBot.username,
+                        northLat = geom.northLat,
+                        southLat = geom.southLat,
+                        eastLng = geom.eastLng,
+                        westLng = geom.westLng,
+                        areaSqMeters = areaSqM,
+                        locationName = availableSpot.locationName,
+                        civilizationLevel = 1L,
+                        purchasePriceW = priceW,
+                        currentGameValueW = priceW,
+                        hourlyIncomeW = lvl1.hourlyIncomeW,
+                        marketplaceStatus = "NONE"
+                    )
+                    actions++
+                }
+            }
+
+            // 3. Keep Marketplace lively: list 1 bot parcel if active bot listings < 6
+            val activeBotListingsCount = listings.count { it.status == "ACTIVE" && it.sellerId in botIds }
+            if (activeBotListingsCount < 6) {
+                val candidate = parcels.firstOrNull {
+                    it.ownerId in botIds &&
+                        !it.listedForSale &&
+                        it.parcelId !in touchedParcelIds &&
+                        it.civilizationLevel in 1L..10L
+                }
+                if (candidate != null) {
+                    val askingW = round2(candidate.currentGameValueW * 1.05).coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
+                    touchedParcelIds += candidate.parcelId
+                    batch.update(
+                        db.collection("parcels").document(candidate.parcelId),
+                        mapOf("marketplaceStatus" to "LISTED", "updatedAt" to now)
+                    )
+                    batch.set(
+                        db.collection("listings").document(),
+                        mapOf(
+                            "parcelId" to candidate.parcelId,
+                            "sellerId" to candidate.ownerId,
+                            "sellerUsername" to candidate.ownerUsername,
+                            "locationName" to candidate.locationName,
+                            "areaSqMeters" to candidate.areaSqMeters,
+                            "civilizationLevel" to candidate.civilizationLevel,
+                            "hourlyIncomeW" to candidate.hourlyIncomeW,
+                            "askingPriceW" to askingW,
+                            "status" to "ACTIVE",
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    actions++
+                }
+            }
+
+            // 4. Occasionally buy 1 fairly-priced human player listing (anti-exploit capped at 1.15x value & <= 1500 W)
+            val isIt = language == AppLanguage.ITALIAN
+            val fairHumanListing = listings.firstOrNull { listing ->
+                if (listing.status != "ACTIVE" || listing.sellerId in botIds) return@firstOrNull false
+                val targetParcel = parcels.firstOrNull { it.parcelId == listing.parcelId } ?: return@firstOrNull false
+                targetParcel.parcelId !in touchedParcelIds &&
+                    listing.askingPriceW <= targetParcel.currentGameValueW * 1.15 &&
+                    listing.askingPriceW <= 1500.0
+            }
+            if (fairHumanListing != null) {
+                val targetParcel = parcels.first { it.parcelId == fairHumanListing.parcelId }
+                val buyerBot = BotSimulation.bots.shuffled().firstOrNull {
+                    (walletBalances[it.uid] ?: 0.0) >= fairHumanListing.askingPriceW
+                }
+                if (buyerBot != null) {
+                    val price = round2(fairHumanListing.askingPriceW)
+                    walletBalances[buyerBot.uid] = round2((walletBalances[buyerBot.uid] ?: 0.0) - price)
+                    dirtyBotWallets += buyerBot.uid
+                    dirtyBotProfiles += buyerBot.uid
+                    touchedParcelIds += targetParcel.parcelId
+
+                    batch.update(
+                        db.collection("listings").document(fairHumanListing.listingId),
+                        mapOf("status" to "SOLD", "updatedAt" to now)
+                    )
+                    batch.update(
+                        db.collection("parcels").document(targetParcel.parcelId),
+                        mapOf(
+                            "ownerId" to buyerBot.uid,
+                            "ownerUsername" to buyerBot.username,
+                            "marketplaceStatus" to "NONE",
+                            "purchasePriceW" to price,
+                            "updatedAt" to now
+                        )
+                    )
+                    val pIdx = parcels.indexOfFirst { it.parcelId == targetParcel.parcelId }
+                    if (pIdx >= 0) {
+                        parcels[pIdx] = targetParcel.copy(
+                            ownerId = buyerBot.uid,
+                            ownerUsername = buyerBot.username,
+                            marketplaceStatus = "NONE",
+                            purchasePriceW = price
+                        )
+                    }
+                    batch.update(
+                        db.collection("wallets").document(fairHumanListing.sellerId),
+                        mapOf(
+                            "balanceW" to FieldValue.increment(price),
+                            "lastOpListingId" to fairHumanListing.listingId,
+                            "updatedAt" to now
+                        )
+                    )
+                    val sellerProfile = profilesById[fairHumanListing.sellerId]
+                    batch.update(
+                        db.collection("playerProfiles").document(fairHumanListing.sellerId),
+                        mapOf(
+                            "ownedParcelsCount" to ((sellerProfile?.ownedParcelsCount ?: 1L) - 1L).coerceAtLeast(0L),
+                            "totalHourlyIncomeW" to round2(((sellerProfile?.totalHourlyIncomeW ?: 0.0) - targetParcel.hourlyIncomeW).coerceAtLeast(0.0)),
+                            "updatedAt" to now
+                        )
+                    )
+                    batch.set(
+                        db.collection("transactions").document(),
+                        mapOf(
+                            "userId" to fairHumanListing.sellerId,
+                            "parcelId" to targetParcel.parcelId,
+                            "relatedListingId" to fairHumanListing.listingId,
+                            "type" to "PARCEL_SALE",
+                            "amountW" to price,
+                            "description" to (if (isIt) "Vendita mercato: ${targetParcel.locationName}" else "Marketplace sale: ${targetParcel.locationName}").take(190),
+                            "createdAt" to now
+                        )
+                    )
+                    batch.set(
+                        db.collection("notifications").document(),
+                        mapOf(
+                            "userId" to fairHumanListing.sellerId,
+                            "type" to "SALE_CONFIRMED",
+                            "title" to (if (isIt) "Territorio venduto" else "Territory Sold"),
+                            "message" to "${targetParcel.locationName} (+${EconomyConfig.formatW(price)}) • ${buyerBot.username}".take(480),
+                            "read" to false,
+                            "relatedId" to fairHumanListing.listingId,
+                            "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    actions++
+                }
+            }
+
+            // 5. Passive income trickle & consolidated per-bot wallet/profile writes (single write per doc in batch)
+            for (bot in BotSimulation.bots) {
+                val botParcels = parcels.filter { it.ownerId == bot.uid }
+                val income = botParcels.sumOf { it.hourlyIncomeW }
+                if (income > 0.0) {
+                    walletBalances[bot.uid] = round2((walletBalances[bot.uid] ?: 0.0) + income * 4.0)
+                    dirtyBotWallets += bot.uid
+                }
+                if (bot.uid in dirtyBotWallets) {
+                    batch.update(
+                        db.collection("wallets").document(bot.uid),
+                        mapOf(
+                            "balanceW" to round2((walletBalances[bot.uid] ?: 0.0).coerceAtLeast(0.0)),
+                            "updatedAt" to now
+                        )
+                    )
+                }
+                if (bot.uid in dirtyBotProfiles) {
+                    batch.update(
+                        db.collection("playerProfiles").document(bot.uid),
+                        mapOf(
+                            "ownedParcelsCount" to botParcels.size.toLong(),
+                            "totalHourlyIncomeW" to round2(income),
+                            "updatedAt" to now
+                        )
+                    )
+                }
+            }
+
+            batch.set(
+                db.collection("gameSettings").document("bots_last_tick_ms"),
+                mapOf(
+                    "key" to "bots_last_tick_ms",
+                    "value" to System.currentTimeMillis().toString(),
+                    "description" to "Ultimo aggiornamento simulazione giocatori bot",
+                    "updatedAt" to now
+                )
+            )
+
+            batch.commit().await()
+            Result.success(actions)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "adminRunBotTurn")
             Result.failure(e)
         }
     }
@@ -1341,10 +1844,9 @@ class WorldlotRepository(
                 val sellerWalletRef = db.collection("wallets").document(sellerId)
                 val sellerProfileRef = db.collection("playerProfiles").document(sellerId)
 
-                // Read ALL remaining docs before writes
+                // Read ALL remaining docs before writes (do NOT read sellerWalletRef since wallets/{sellerId} is private)
                 val pSnap = tx.get(parcelRef)
                 val bwSnap = tx.get(buyerWalletRef)
-                val swSnap = tx.get(sellerWalletRef)
                 val bpSnap = tx.get(buyerProfileRef)
                 val spSnap = tx.get(sellerProfileRef)
                 val buSnap = tx.get(buyerUserRef)
@@ -1353,7 +1855,6 @@ class WorldlotRepository(
                     throw IllegalStateException("PARCEL_UNAVAILABLE")
                 }
                 val buyerBalance = bwSnap.getDouble("balanceW") ?: 0.0
-                val sellerBalance = swSnap.getDouble("balanceW") ?: 0.0
                 if (buyerBalance < askingPrice) throw IllegalStateException("INSUFFICIENT_FUNDS")
 
                 val buyerUsername = buSnap.getString("username")?.takeIf { it.isNotBlank() }?.take(40) ?: "Player"
@@ -1387,7 +1888,7 @@ class WorldlotRepository(
                 tx.update(
                     sellerWalletRef,
                     mapOf(
-                        "balanceW" to round2(sellerBalance + askingPrice),
+                        "balanceW" to FieldValue.increment(askingPrice),
                         "lastOpListingId" to listingId,
                         "updatedAt" to now
                     )

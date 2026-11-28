@@ -2,12 +2,15 @@ package com.example.data.repository
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -36,8 +39,17 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 object AuthHelper {
     private const val TAG = "Auth"
+
+    @Volatile
+    private var isManualSignInActive = false
 
     fun attemptAutoSignIn(
         context: Context,
@@ -48,6 +60,11 @@ object AuthHelper {
     ) {
         if (Firebase.auth.currentUser != null) {
             onAuthSuccess()
+            return
+        }
+        val activity = context.findActivity()
+        if (activity == null || isManualSignInActive) {
+            onUnauthenticated()
             return
         }
         val clientId = try {
@@ -69,10 +86,15 @@ object AuthHelper {
 
         scope.launch {
             try {
-                val cred = credentialManager.getCredential(context, request).credential
+                if (isManualSignInActive) {
+                    onUnauthenticated()
+                    return@launch
+                }
+                val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    val result = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    result.user?.getIdToken(false)?.await()
                     onAuthSuccess()
                 } else {
                     onUnauthenticated()
@@ -100,23 +122,43 @@ object AuthHelper {
             return
         }
 
-        val activity = context as? Activity
+        val activity = context.findActivity()
         if (activity == null) {
             onAuthError("Activity context required for sign-in")
             return
         }
 
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-
         scope.launch {
+            isManualSignInActive = true
             try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val primaryOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val primaryRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(primaryOption)
+                    .build()
+
+                val credential = try {
+                    credentialManager.getCredential(activity, primaryRequest).credential
+                } catch (primaryErr: GetCredentialCancellationException) {
+                    throw primaryErr
+                } catch (primaryErr: GetCredentialException) {
+                    Log.w(TAG, "Primary SignInWithGoogleOption failed (${primaryErr.type}), trying GetGoogleIdOption fallback", primaryErr)
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setAutoSelectEnabled(false)
+                        .setServerClientId(clientId)
+                        .build()
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackOption)
+                        .build()
+                    credentialManager.getCredential(activity, fallbackRequest).credential
+                }
+
+                if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                    val authResult = Firebase.auth.signInWithCredential(
+                        GoogleAuthProvider.getCredential(token, null)
+                    ).await()
+                    authResult.user?.getIdToken(false)?.await()
                     onAuthSuccess()
                 } else {
                     onAuthError("Unexpected credential type")
@@ -126,9 +168,14 @@ object AuthHelper {
                 onAuthCancelled()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: NoCredentialException) {
+                Log.e(TAG, "No Google credentials available on device", e)
+                onAuthError("Nessun account Google disponibile sul dispositivo o Google Play Services non aggiornato.")
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
-                onAuthError(e.localizedMessage ?: "Sign in failed")
+                onAuthError(e.localizedMessage ?: e.javaClass.simpleName)
+            } finally {
+                isManualSignInActive = false
             }
         }
     }
