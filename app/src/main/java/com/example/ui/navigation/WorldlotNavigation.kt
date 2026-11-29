@@ -1,5 +1,8 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -441,7 +444,11 @@ private fun MainWorldlotShell(
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     NavHost(
                         navController = navController,
-                        startDestination = WorldlotRoutes.HOME
+                        startDestination = WorldlotRoutes.HOME,
+                        enterTransition = { fadeIn(tween(150)) },
+                        exitTransition = { fadeOut(tween(120)) },
+                        popEnterTransition = { fadeIn(tween(150)) },
+                        popExitTransition = { fadeOut(tween(120)) }
                     ) {
                         composable(WorldlotRoutes.HOME) {
                             HomeScreen(

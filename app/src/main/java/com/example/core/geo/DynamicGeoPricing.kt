@@ -34,7 +34,8 @@ data class DynamicGeoValuation(
     val tier: TerritoryTier,
     val zoneName: String,
     val resolvedPlaceName: String,
-    val priceW: Double
+    val priceW: Double,
+    val hourlyIncomeW: Double
 ) {
     fun tierLabel(language: AppLanguage): String = when (tier) {
         TerritoryTier.METROPOLIS -> if (language == AppLanguage.ITALIAN) "Polo Metropolitano" else "Metropolitan Hub"
@@ -84,7 +85,8 @@ object DynamicGeoPricing {
         standardAreaSqM: Double = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM,
         placeSignal: OsmPlaceSignal? = null,
         geoZones: List<GeoZoneConfig> = EconomyConfig.defaultGeoZones,
-        fallbackLocationName: String = ""
+        fallbackLocationName: String = "",
+        baseHourlyIncomeW: Double = 1.0
     ): DynamicGeoValuation {
         val areaSqM = GeoMath.computeGeodesicAreaSqMeters(geometry)
         val center = geometry.center()
@@ -193,12 +195,48 @@ object DynamicGeoPricing {
             geoMultiplier = multiplier
         )
 
+        val hourlyIncomeW = EconomyConfig.estimateParcelHourlyIncomeW(
+            areaSqMeters = areaSqM,
+            levelBaseIncomeW = baseHourlyIncomeW,
+            standardAreaSqMeters = standardAreaSqM,
+            geoMultiplier = multiplier
+        )
+
         return DynamicGeoValuation(
             multiplier = multiplier,
             tier = finalTier,
             zoneName = selectedZone?.name ?: "Global",
             resolvedPlaceName = resolvedName,
-            priceW = priceW
+            priceW = priceW,
+            hourlyIncomeW = hourlyIncomeW
+        )
+    }
+
+    /**
+     * Computes effective zone+area yield ratio for upgrading an existing parcel cleanly
+     * without storing extra fields on parcels. Honors both purchase-time zone factor and live geoZones.
+     */
+    fun resolveUpgradeIncomeW(
+        geometry: ParcelGeometry,
+        areaSqMeters: Double,
+        currentHourlyIncomeW: Double,
+        currentLevelBaseIncomeW: Double,
+        nextLevelBaseIncomeW: Double,
+        geoZones: List<GeoZoneConfig>,
+        standardAreaSqM: Double = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM
+    ): Double {
+        val currentBase = currentLevelBaseIncomeW.coerceAtLeast(0.1)
+        val storedRatio = (currentHourlyIncomeW / currentBase).coerceIn(0.50, 8.20)
+        val geoVal = evaluate(
+            geometry = geometry,
+            standardAreaSqM = standardAreaSqM,
+            geoZones = geoZones,
+            baseHourlyIncomeW = nextLevelBaseIncomeW
+        )
+        val scaledFromExisting = (round((nextLevelBaseIncomeW * storedRatio) * 100.0) / 100.0)
+        return maxOf(scaledFromExisting, geoVal.hourlyIncomeW).coerceIn(
+            (currentHourlyIncomeW + 0.05),
+            1400.0
         )
     }
 

@@ -92,10 +92,12 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.VioletAccent
 import com.example.ui.theme.WarningAmber
 import com.example.ui.viewmodel.WorldlotUiState
+import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -165,25 +167,53 @@ fun WorldMapScreen(
     }
 
     val mapView = remember(context) {
-        MapView(context).apply {
+        MapLibre.getInstance(context.applicationContext)
+        val options = MapLibreMapOptions.createFromAttributes(context, null)
+            .textureMode(true)
+        MapView(context, options).apply {
             onCreate(null)
         }
     }
 
     DisposableEffect(lifecycleOwner, mapView) {
+        var started = false
+        var resumed = false
+        val stateNow = lifecycleOwner.lifecycle.currentState
+        if (stateNow.isAtLeast(Lifecycle.State.STARTED)) {
+            mapView.onStart()
+            started = true
+        }
+        if (stateNow.isAtLeast(Lifecycle.State.RESUMED)) {
+            mapView.onResume()
+            resumed = true
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                Lifecycle.Event.ON_START -> if (!started) {
+                    mapView.onStart()
+                    started = true
+                }
+                Lifecycle.Event.ON_RESUME -> if (!resumed) {
+                    mapView.onResume()
+                    resumed = true
+                }
+                Lifecycle.Event.ON_PAUSE -> if (resumed) {
+                    mapView.onPause()
+                    resumed = false
+                }
+                Lifecycle.Event.ON_STOP -> if (started) {
+                    mapView.onStop()
+                    started = false
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (resumed) mapView.onPause()
+            if (started) mapView.onStop()
+            mapView.onDestroy()
         }
     }
 
@@ -788,13 +818,16 @@ fun WorldMapScreen(
             } else {
                 val geom = selectedGeometry!!
                 val areaSqM = GeoMath.computeGeodesicAreaSqMeters(geom)
+                val lvl1BaseIncomeW = uiState.civilizationLevels
+                    .firstOrNull { it.level == 1L }?.hourlyIncomeW ?: 1.0
                 val valuation = remember(
                     geom,
                     uiState.baseReferencePriceW,
                     uiState.standardParcelAreaSqM,
                     uiState.resolvedPlaceSignal,
                     uiState.geoZones,
-                    fallbackLocationName
+                    fallbackLocationName,
+                    lvl1BaseIncomeW
                 ) {
                     DynamicGeoPricing.evaluate(
                         geometry = geom,
@@ -802,7 +835,8 @@ fun WorldMapScreen(
                         standardAreaSqM = uiState.standardParcelAreaSqM,
                         placeSignal = uiState.resolvedPlaceSignal,
                         geoZones = uiState.geoZones,
-                        fallbackLocationName = fallbackLocationName
+                        fallbackLocationName = fallbackLocationName,
+                        baseHourlyIncomeW = lvl1BaseIncomeW
                     )
                 }
                 val hasOverlap = uiState.allParcels.any { GeoMath.overlaps(geom, it.toGeometry()) }
@@ -896,6 +930,19 @@ fun WorldMapScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontFamily = GameNumericFontFamily),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = strings.hourlyIncomeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "+${EconomyConfig.formatW(valuation.hourlyIncomeW)}/h",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = GameNumericFontFamily),
+                                fontWeight = FontWeight.Bold,
+                                color = SuccessGreen
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {

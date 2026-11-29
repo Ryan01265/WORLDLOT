@@ -107,9 +107,35 @@ class WorldlotCoreUnitTest {
         assertTrue(polarValuation.multiplier in 0.60..4.00)
         assertTrue(romeValuation.multiplier > polarValuation.multiplier)
         assertTrue(romeValuation.priceW > polarValuation.priceW)
+        assertTrue(romeValuation.hourlyIncomeW > polarValuation.hourlyIncomeW)
         assertEquals(TerritoryTier.METROPOLIS, romeValuation.tier)
         assertEquals(TerritoryTier.NATURAL, polarValuation.tier)
         assertTrue(polarValuation.priceW >= EconomyConfig.MIN_PARCEL_PRICE_W)
+    }
+
+    @Test
+    fun dynamicGeoIncome_scalesUpgradesByZoneAndArea() {
+        val romeParcel = GeoMath.buildParcelFromCenterAndDimensions(41.9028, 12.4964, 1000.0, 1000.0)
+        val polarParcel = GeoMath.buildParcelFromCenterAndDimensions(76.5, 18.0, 1000.0, 1000.0)
+        val primeNextIncome = DynamicGeoPricing.resolveUpgradeIncomeW(
+            geometry = romeParcel,
+            areaSqMeters = 1_000_000.0,
+            currentHourlyIncomeW = 3.0,
+            currentLevelBaseIncomeW = 1.0,
+            nextLevelBaseIncomeW = 2.0,
+            geoZones = EconomyConfig.defaultGeoZones
+        )
+        val ruralNextIncome = DynamicGeoPricing.resolveUpgradeIncomeW(
+            geometry = polarParcel,
+            areaSqMeters = 1_000_000.0,
+            currentHourlyIncomeW = 0.7,
+            currentLevelBaseIncomeW = 1.0,
+            nextLevelBaseIncomeW = 2.0,
+            geoZones = EconomyConfig.defaultGeoZones
+        )
+        assertTrue(primeNextIncome > ruralNextIncome)
+        assertTrue(primeNextIncome >= 5.5)
+        assertTrue(ruralNextIncome <= 2.0)
     }
 
     @Test

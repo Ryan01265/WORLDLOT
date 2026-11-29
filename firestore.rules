@@ -95,7 +95,7 @@ service cloud.firestore {
              data.civilizationLevel is int && data.civilizationLevel >= 1 && data.civilizationLevel <= 20 &&
              data.purchasePriceW is number && data.purchasePriceW >= 0 &&
              data.currentGameValueW is number && data.currentGameValueW >= 0 &&
-             data.hourlyIncomeW is number && data.hourlyIncomeW >= 0 && data.hourlyIncomeW <= 200 &&
+             data.hourlyIncomeW is number && data.hourlyIncomeW >= 0 && data.hourlyIncomeW <= 1500 &&
              data.marketplaceStatus in ['NONE', 'LISTED'] &&
              data.lastIncomeCalculatedAt is timestamp && data.lastIncomeCalculatedAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -327,13 +327,15 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
 
-      allow create: if isOwner(userId) &&
+      allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       incoming().uid == request.auth.uid &&
                        incoming().role == 'player' &&
                        incoming().keys().hasAll(['uid', 'username', 'preferredLanguage', 'role', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'username', 'avatarUrl', 'preferredLanguage', 'role', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
-                       isValidUserProfile(incoming());
+                       isValidUserProfile(incoming()) && (
+                         (isAdmin() && incoming().uid == userId) ||
+                         (isOwner(userId) && incoming().uid == request.auth.uid)
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -355,14 +357,19 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
 
-      allow create: if isOwner(userId) &&
+      allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       incoming().uid == request.auth.uid &&
-                       incoming().ownedParcelsCount == 0 &&
-                       incoming().totalHourlyIncomeW == 0 &&
                        incoming().keys().hasAll(['uid', 'username', 'ownedParcelsCount', 'totalHourlyIncomeW', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'username', 'avatarUrl', 'ownedParcelsCount', 'totalHourlyIncomeW', 'lastOpOfferId', 'lastOpListingId', 'createdAt', 'updatedAt']) &&
-                       isValidPlayerProfile(incoming());
+                       isValidPlayerProfile(incoming()) && (
+                         (isAdmin() && incoming().uid == userId) ||
+                         (
+                           isOwner(userId) &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().ownedParcelsCount == 0 &&
+                           incoming().totalHourlyIncomeW == 0
+                         )
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -380,14 +387,14 @@ service cloud.firestore {
                            isOwner(userId) &&
                            incoming().ownedParcelsCount == existing().ownedParcelsCount + 1 &&
                            incoming().totalHourlyIncomeW >= existing().totalHourlyIncomeW &&
-                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 10.0 &&
+                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 25.0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['ownedParcelsCount', 'totalHourlyIncomeW', 'updatedAt'])
                          ) ||
                          (
                            isOwner(userId) &&
                            incoming().ownedParcelsCount == existing().ownedParcelsCount &&
                            incoming().totalHourlyIncomeW > existing().totalHourlyIncomeW &&
-                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 100.0 &&
+                           (incoming().totalHourlyIncomeW - existing().totalHourlyIncomeW) <= 500.0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['totalHourlyIncomeW', 'updatedAt'])
                          ) ||
                          (
@@ -407,15 +414,20 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
-      // One-time client onboarding grant strictly fixed at 1000 W if not yet created.
-      allow create: if isOwner(userId) &&
+      // One-time client onboarding grant strictly fixed at 1000 W if not yet created; admin can seed bot wallets.
+      allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().balanceW == 1000 &&
                        !exists(/databases/$(database)/documents/wallets/$(userId)) &&
                        incoming().keys().hasAll(['userId', 'balanceW', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'balanceW', 'lastOpOfferId', 'lastOpListingId', 'createdAt', 'updatedAt']) &&
-                       isValidWallet(incoming());
+                       isValidWallet(incoming()) && (
+                         (isAdmin() && incoming().userId == userId) ||
+                         (
+                           isOwner(userId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().balanceW == 1000
+                         )
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -506,7 +518,7 @@ service cloud.firestore {
                            incoming().marketplaceStatus == 'NONE' &&
                            incoming().purchasePriceW >= 1.0 &&
                            incoming().hourlyIncomeW > 0 &&
-                           incoming().hourlyIncomeW <= 10.0 &&
+                           incoming().hourlyIncomeW <= 25.0 &&
                            isValidParcelPurchaseDebit()
                          )
                        );

@@ -178,6 +178,26 @@ object EconomyConfig {
         return (round(raw * 100.0) / 100.0).coerceAtLeast(MIN_PARCEL_PRICE_W)
     }
 
+    fun areaIncomeScale(
+        areaSqMeters: Double,
+        standardAreaSqMeters: Double = DEFAULT_STANDARD_PARCEL_AREA_SQM
+    ): Double {
+        val ratio = (areaSqMeters / standardAreaSqMeters.coerceAtLeast(1000.0)).coerceIn(0.05, 4.0)
+        return (0.65 + ratio * 0.35).coerceIn(0.65, 2.05)
+    }
+
+    fun estimateParcelHourlyIncomeW(
+        areaSqMeters: Double,
+        levelBaseIncomeW: Double,
+        standardAreaSqMeters: Double = DEFAULT_STANDARD_PARCEL_AREA_SQM,
+        geoMultiplier: Double = 1.0
+    ): Double {
+        val zoneFactor = geoMultiplier.coerceIn(0.60, 4.00)
+        val scale = areaIncomeScale(areaSqMeters, standardAreaSqMeters)
+        val raw = levelBaseIncomeW.coerceAtLeast(0.1) * zoneFactor * scale
+        return (round(raw * 100.0) / 100.0).coerceIn(0.50, 1400.0)
+    }
+
     fun parseColor(hex: String): Color {
         return try {
             Color(android.graphics.Color.parseColor(hex))

@@ -29,6 +29,7 @@ import com.example.data.repository.WorldlotRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface StreamState<out T> {
@@ -129,6 +131,7 @@ class WorldlotViewModel(
 
     private val _localState = MutableStateFlow(LocalInteractionState())
     private var geocodeJob: Job? = null
+    private var botLoopJob: Job? = null
 
     private fun <T> Flow<T>.toStreamState(tag: String): Flow<StreamState<T>> = this
         .map<T, StreamState<T>> { StreamState.Ready(it) }
@@ -256,8 +259,27 @@ class WorldlotViewModel(
             val isAdmin = repository.checkIsServerAdmin(currentUserId)
             _localState.update { it.copy(isInitializing = false, initError = null, isServerAdmin = isAdmin) }
             if (isAdmin) {
-                repository.adminEnsureSeededIfMissing()
+                val seedRes = repository.adminEnsureSeededIfMissing()
+                if (seedRes.isFailure) {
+                    val errMsg = seedRes.exceptionOrNull()?.localizedMessage ?: "Bot seeding error"
+                    Log.w("WorldlotVM", "Admin seed failed: $errMsg")
+                    _localState.update { it.copy(snackbarMessage = errMsg) }
+                }
                 loadAdminData()
+                startBotSimulationLoop()
+            }
+        }
+    }
+
+    private fun startBotSimulationLoop() {
+        botLoopJob?.cancel()
+        botLoopJob = viewModelScope.launch {
+            while (isActive) {
+                delay(120_000L)
+                val res = repository.adminRunBotTurn(uiState.value.activeLanguage)
+                if (res.isSuccess) {
+                    loadAdminData()
+                }
             }
         }
     }
@@ -370,7 +392,9 @@ class WorldlotViewModel(
                 val directRes = repository.upgradeParcelDirect(
                     parcelId = parcelId,
                     levels = current.civilizationLevels,
-                    language = current.activeLanguage
+                    language = current.activeLanguage,
+                    geoZones = current.geoZones,
+                    standardAreaSqM = current.standardParcelAreaSqM
                 )
                 handleDirectResult(directRes, "PARCEL_UPGRADED")
             } else {

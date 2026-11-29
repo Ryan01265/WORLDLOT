@@ -10,11 +10,11 @@ import com.example.ui.theme.WorldlotTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        super.onCreate(savedInstanceState)
         setContent {
             WorldlotTheme {
                 WorldlotRoot()

@@ -531,3 +531,116 @@ test("Admin verification: spoofed unverified email rejected; verified admin allo
     })
   );
 });
+
+test("Admin can seed bot players, wallets, parcels, listings, and leaderboard profiles; non-admin rejected", async () => {
+  const realAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "ryanlabidi5@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const regularDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 1000);
+  const botUid = "bot_marco_94";
+
+  // Regular player cannot seed a bot user/wallet/profile
+  await assertFails(
+    regularDb.collection("users").doc(botUid).set({
+      uid: botUid,
+      username: "MarcoV_94",
+      avatarUrl: "",
+      preferredLanguage: "it",
+      role: "player",
+      onboardingCompleted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    regularDb.collection("playerProfiles").doc(botUid).set({
+      uid: botUid,
+      username: "MarcoV_94",
+      avatarUrl: "",
+      ownedParcelsCount: 3,
+      totalHourlyIncomeW: 9.4,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Verified admin atomic bot seed batch succeeds (mirrors WorldlotRepository.adminSeedBotsIfMissing)
+  const seedBatch = realAdminDb.batch();
+  seedBatch.set(realAdminDb.collection("users").doc(botUid), {
+    uid: botUid,
+    username: "MarcoV_94",
+    avatarUrl: "",
+    preferredLanguage: "it",
+    role: "player",
+    onboardingCompleted: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  seedBatch.set(realAdminDb.collection("wallets").doc(botUid), {
+    userId: botUid,
+    balanceW: 1480.0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  seedBatch.set(realAdminDb.collection("parcels").doc("bot_p_roma_1"), {
+    ownerId: botUid,
+    ownerUsername: "MarcoV_94",
+    northLat: 41.905,
+    southLat: 41.900,
+    eastLng: 12.500,
+    westLng: 12.492,
+    areaSqMeters: 357500.0,
+    locationName: "Roma Centro",
+    civilizationLevel: 5,
+    purchasePriceW: 410.0,
+    currentGameValueW: 1025.0,
+    hourlyIncomeW: 4.5,
+    marketplaceStatus: "LISTED",
+    lastIncomeCalculatedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+  seedBatch.set(realAdminDb.collection("listings").doc("bot_l_roma_1"), {
+    parcelId: "bot_p_roma_1",
+    sellerId: botUid,
+    sellerUsername: "MarcoV_94",
+    locationName: "Roma Centro",
+    areaSqMeters: 357500.0,
+    civilizationLevel: 5,
+    hourlyIncomeW: 4.5,
+    askingPriceW: 1127.5,
+    status: "ACTIVE",
+    createdAt: now,
+    updatedAt: now,
+  });
+  seedBatch.set(realAdminDb.collection("playerProfiles").doc(botUid), {
+    uid: botUid,
+    username: "MarcoV_94",
+    avatarUrl: "",
+    ownedParcelsCount: 1,
+    totalHourlyIncomeW: 4.5,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(seedBatch.commit());
+
+  // Regular player can now see bot in public leaderboard and active listing in marketplace
+  await assertSucceeds(regularDb.collection("playerProfiles").get());
+  await assertSucceeds(regularDb.collection("listings").get());
+  await assertSucceeds(regularDb.collection("parcels").get());
+
+  // Admin can update bot stats during subsequent bot turns without touching createdAt
+  const t2 = new Date(Date.now() - 200);
+  await assertSucceeds(
+    realAdminDb.collection("playerProfiles").doc(botUid).update({
+      ownedParcelsCount: 2,
+      totalHourlyIncomeW: 5.5,
+      updatedAt: t2,
+    })
+  );
+});

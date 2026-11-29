@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.economy.EconomyConfig
+import com.example.core.geo.DynamicGeoPricing
 import com.example.core.i18n.LocalStrings
 import com.example.ui.components.CivilizationBadge
 import com.example.ui.components.GameSectionHeader
@@ -162,6 +163,15 @@ fun CivilizationDetailScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
                         if (nextCfg != null) {
+                            val projectedNextIncomeW = DynamicGeoPricing.resolveUpgradeIncomeW(
+                                geometry = parcel.toGeometry(),
+                                areaSqMeters = parcel.areaSqMeters,
+                                currentHourlyIncomeW = parcel.hourlyIncomeW,
+                                currentLevelBaseIncomeW = currentCfg.hourlyIncomeW,
+                                nextLevelBaseIncomeW = nextCfg.hourlyIncomeW,
+                                geoZones = uiState.geoZones,
+                                standardAreaSqM = uiState.standardParcelAreaSqM
+                            )
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -182,7 +192,7 @@ fun CivilizationDetailScreen(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${strings.nextIncomeLabel}: +${EconomyConfig.formatW(nextCfg.hourlyIncomeW)}/h",
+                                            text = "${strings.nextIncomeLabel}: +${EconomyConfig.formatW(projectedNextIncomeW)}/h",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SuccessGreen
                                         )
@@ -225,6 +235,16 @@ fun CivilizationDetailScreen(
             items(uiState.civilizationLevels, key = { it.level }) { lvl ->
                 val isCurrent = parcel?.civilizationLevel == lvl.level
                 val lvlColor = EconomyConfig.parseColor(lvl.colorHex)
+                val parcelCurrentCfg = parcel?.let { p ->
+                    uiState.civilizationLevels.firstOrNull { it.level == p.civilizationLevel }
+                }
+                val displayedIncomeW = if (parcel != null && parcelCurrentCfg != null) {
+                    val ratio = (parcel.hourlyIncomeW / parcelCurrentCfg.hourlyIncomeW.coerceAtLeast(0.1))
+                        .coerceIn(0.60, 8.20)
+                    kotlin.math.round((lvl.hourlyIncomeW * ratio) * 100.0) / 100.0
+                } else {
+                    lvl.hourlyIncomeW
+                }
                 WorldlotCard(
                     modifier = Modifier.fillMaxWidth(),
                     highlighted = isCurrent,
@@ -257,7 +277,7 @@ fun CivilizationDetailScreen(
                                 )
                             }
                         }
-                        WAmountText(amountW = lvl.hourlyIncomeW, color = SuccessGreen)
+                        WAmountText(amountW = displayedIncomeW, color = SuccessGreen)
                     }
                 }
             }

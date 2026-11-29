@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.core.bots.BotSimulation
 import com.example.core.economy.EconomyConfig
+import com.example.core.geo.DynamicGeoPricing
 import com.example.core.geo.GeoMath
 import com.example.core.geo.ParcelGeometry
 import com.example.core.i18n.AppLanguage
@@ -483,14 +484,14 @@ class WorldlotRepository(
                 adminSeedDefaultConfig().getOrThrow()
             }
 
-            val seededBotsCount = adminSeedBotsIfMissing().getOrDefault(0)
+            val seededBotsCount = adminSeedBotsIfMissing().getOrThrow()
 
-            // Auto-advance bot world simulation if > 1 hour since last bot tick
+            // Auto-advance bot world simulation if > 2 minutes since last bot tick or bots were just seeded
             val lastTickMs = settingsSnap.documents.firstOrNull { it.id == "bots_last_tick_ms" }
                 ?.getString("value")?.toLongOrNull() ?: 0L
             val nowMs = System.currentTimeMillis()
-            if (nowMs - lastTickMs > 3_600_000L) {
-                adminRunBotTurn(AppLanguage.DEFAULT)
+            if (seededBotsCount > 0 || (nowMs - lastTickMs) > 120_000L) {
+                adminRunBotTurn(AppLanguage.DEFAULT).getOrThrow()
             }
 
             Result.success(needsSeed || seededBotsCount > 0)
@@ -517,7 +518,7 @@ class WorldlotRepository(
 
             val existingParcelIds = existingParcelsSnap.documents.map { it.id }.toMutableSet()
             val allParcelsList = existingParcelsSnap.toObjects(Parcel::class.java).toMutableList()
-            val existingProfileIds = existingProfilesSnap.documents.map { it.id }.toSet()
+            val existingProfilesById = existingProfilesSnap.toObjects(PlayerProfile::class.java).associateBy { it.uid }
             val existingUserIds = existingUsersSnap.documents.map { it.id }.toSet()
             val existingWalletIds = existingWalletsSnap.documents.map { it.id }.toSet()
             val existingListingIds = existingListingsSnap.documents.map { it.id }.toSet()
@@ -528,6 +529,7 @@ class WorldlotRepository(
 
             for (bot in BotSimulation.bots) {
                 val botParcelsNow = allParcelsList.filter { it.ownerId == bot.uid }.toMutableList()
+                var botParcelsChanged = false
 
                 if (bot.uid !in existingUserIds) {
                     batch.set(
@@ -576,6 +578,12 @@ class WorldlotRepository(
                         )
                     ).coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
                     val currentValueW = round2(basePurchaseW * lvlCfg.valueMultiplier)
+                    val dynamicHourlyIncomeW = EconomyConfig.estimateParcelHourlyIncomeW(
+                        areaSqMeters = areaSqM,
+                        levelBaseIncomeW = lvlCfg.hourlyIncomeW,
+                        standardAreaSqMeters = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM,
+                        geoMultiplier = seed.geoMultiplier
+                    )
                     val status = if (seed.listForSale && seed.listingId != null && seed.listingId !in existingListingIds) {
                         "LISTED"
                     } else {
@@ -597,7 +605,7 @@ class WorldlotRepository(
                             "civilizationLevel" to seed.civilizationLevel,
                             "purchasePriceW" to basePurchaseW,
                             "currentGameValueW" to currentValueW,
-                            "hourlyIncomeW" to lvlCfg.hourlyIncomeW,
+                            "hourlyIncomeW" to dynamicHourlyIncomeW,
                             "marketplaceStatus" to status,
                             "lastIncomeCalculatedAt" to now,
                             "createdAt" to now,
@@ -618,11 +626,12 @@ class WorldlotRepository(
                         civilizationLevel = seed.civilizationLevel,
                         purchasePriceW = basePurchaseW,
                         currentGameValueW = currentValueW,
-                        hourlyIncomeW = lvlCfg.hourlyIncomeW,
+                        hourlyIncomeW = dynamicHourlyIncomeW,
                         marketplaceStatus = status
                     )
                     allParcelsList += createdModel
                     botParcelsNow += createdModel
+                    botParcelsChanged = true
                     writeOps++
 
                     if (status == "LISTED" && seed.listingId != null) {
@@ -637,7 +646,7 @@ class WorldlotRepository(
                                 "locationName" to seed.locationName,
                                 "areaSqMeters" to areaSqM,
                                 "civilizationLevel" to seed.civilizationLevel,
-                                "hourlyIncomeW" to lvlCfg.hourlyIncomeW,
+                                "hourlyIncomeW" to dynamicHourlyIncomeW,
                                 "askingPriceW" to askingW,
                                 "status" to "ACTIVE",
                                 "createdAt" to now,
@@ -648,9 +657,10 @@ class WorldlotRepository(
                     }
                 }
 
-                if (bot.uid !in existingProfileIds || writeOps > 0) {
-                    val count = botParcelsNow.size.toLong()
-                    val totalIncome = round2(botParcelsNow.sumOf { it.hourlyIncomeW })
+                val count = botParcelsNow.size.toLong()
+                val totalIncome = round2(botParcelsNow.sumOf { it.hourlyIncomeW })
+                val existingProfile = existingProfilesById[bot.uid]
+                if (existingProfile == null) {
                     batch.set(
                         db.collection("playerProfiles").document(bot.uid),
                         mapOf(
@@ -660,6 +670,20 @@ class WorldlotRepository(
                             "ownedParcelsCount" to count,
                             "totalHourlyIncomeW" to totalIncome,
                             "createdAt" to now,
+                            "updatedAt" to now
+                        )
+                    )
+                    writeOps++
+                } else if (
+                    botParcelsChanged ||
+                    existingProfile.ownedParcelsCount != count ||
+                    kotlin.math.abs(existingProfile.totalHourlyIncomeW - totalIncome) > 0.01
+                ) {
+                    batch.update(
+                        db.collection("playerProfiles").document(bot.uid),
+                        mapOf(
+                            "ownedParcelsCount" to count,
+                            "totalHourlyIncomeW" to totalIncome,
                             "updatedAt" to now
                         )
                     )
@@ -689,9 +713,12 @@ class WorldlotRepository(
             val walletsSnap = db.collection("wallets").get().await()
             val profilesSnap = db.collection("playerProfiles").get().await()
             val levelsSnap = db.collection("civilizationLevels").get().await()
+            val geoZonesSnap = db.collection("geoZones").get().await()
 
             val levels = levelsSnap.toObjects(CivilizationLevelConfig::class.java)
                 .takeIf { it.size == 20 } ?: EconomyConfig.defaultCivilizationLevels
+            val geoZones = geoZonesSnap.toObjects(GeoZoneConfig::class.java)
+                .takeIf { it.isNotEmpty() } ?: EconomyConfig.defaultGeoZones
             val parcels = parcelsSnap.toObjects(Parcel::class.java).toMutableList()
             val listings = listingsSnap.toObjects(MarketplaceListing::class.java)
             val walletBalances = walletsSnap.documents.associate {
@@ -778,6 +805,12 @@ class WorldlotRepository(
                     ?: return@repeat
 
                 val lvl1 = levels.first()
+                val lvl1DynamicIncomeW = EconomyConfig.estimateParcelHourlyIncomeW(
+                    areaSqMeters = areaSqM,
+                    levelBaseIncomeW = lvl1.hourlyIncomeW,
+                    standardAreaSqMeters = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM,
+                    geoMultiplier = spot.geoMultiplier
+                )
                 walletBalances[buyerBot.uid] = round2((walletBalances[buyerBot.uid] ?: 0.0) - priceW)
                 dirtyBotWallets += buyerBot.uid
                 dirtyBotProfiles += buyerBot.uid
@@ -799,7 +832,7 @@ class WorldlotRepository(
                         "civilizationLevel" to 1L,
                         "purchasePriceW" to priceW,
                         "currentGameValueW" to priceW,
-                        "hourlyIncomeW" to lvl1.hourlyIncomeW,
+                        "hourlyIncomeW" to lvl1DynamicIncomeW,
                         "marketplaceStatus" to "NONE",
                         "lastIncomeCalculatedAt" to now,
                         "createdAt" to now,
@@ -830,7 +863,7 @@ class WorldlotRepository(
                     civilizationLevel = 1L,
                     purchasePriceW = priceW,
                     currentGameValueW = priceW,
-                    hourlyIncomeW = lvl1.hourlyIncomeW,
+                    hourlyIncomeW = lvl1DynamicIncomeW,
                     marketplaceStatus = "NONE"
                 )
                 actions++
@@ -849,6 +882,7 @@ class WorldlotRepository(
             for (parcel in upgradableBotParcels) {
                 if (upgradesDone >= 2) break
                 val nextLvl = parcel.civilizationLevel + 1L
+                val curCfg = levels.firstOrNull { it.level == parcel.civilizationLevel } ?: levels.first()
                 val nextCfg = levels.firstOrNull { it.level == nextLvl } ?: continue
                 val botBal = walletBalances[parcel.ownerId] ?: 0.0
                 if (botBal < nextCfg.upgradeCostW) continue
@@ -858,10 +892,18 @@ class WorldlotRepository(
                 dirtyBotProfiles += parcel.ownerId
                 touchedParcelIds += parcel.parcelId
                 val newValue = maxOf(parcel.currentGameValueW, round2(parcel.purchasePriceW * nextCfg.valueMultiplier))
+                val nextDynamicIncomeW = DynamicGeoPricing.resolveUpgradeIncomeW(
+                    geometry = parcel.toGeometry(),
+                    areaSqMeters = parcel.areaSqMeters,
+                    currentHourlyIncomeW = parcel.hourlyIncomeW,
+                    currentLevelBaseIncomeW = curCfg.hourlyIncomeW,
+                    nextLevelBaseIncomeW = nextCfg.hourlyIncomeW,
+                    geoZones = geoZones
+                )
 
                 parcelUpdates.getOrPut(parcel.parcelId) { mutableMapOf() }.apply {
                     put("civilizationLevel", nextLvl)
-                    put("hourlyIncomeW", nextCfg.hourlyIncomeW)
+                    put("hourlyIncomeW", nextDynamicIncomeW)
                     put("currentGameValueW", newValue)
                 }
                 batch.set(
@@ -879,7 +921,7 @@ class WorldlotRepository(
                 if (idx >= 0) {
                     parcels[idx] = parcel.copy(
                         civilizationLevel = nextLvl,
-                        hourlyIncomeW = nextCfg.hourlyIncomeW,
+                        hourlyIncomeW = nextDynamicIncomeW,
                         currentGameValueW = newValue
                     )
                 }
@@ -1310,6 +1352,12 @@ class WorldlotRepository(
         val priceW = round2(
             EconomyConfig.estimateParcelPriceW(areaSqM, basePriceW, standardAreaSqM, geoMultiplier)
         ).coerceAtLeast(EconomyConfig.MIN_PARCEL_PRICE_W)
+        val initialHourlyIncomeW = EconomyConfig.estimateParcelHourlyIncomeW(
+            areaSqMeters = areaSqM,
+            levelBaseIncomeW = level1IncomeW,
+            standardAreaSqMeters = standardAreaSqM,
+            geoMultiplier = geoMultiplier
+        )
 
         return try {
             val existingSnap = db.collection("parcels")
@@ -1365,7 +1413,7 @@ class WorldlotRepository(
                         "civilizationLevel" to 1L,
                         "purchasePriceW" to priceW,
                         "currentGameValueW" to priceW,
-                        "hourlyIncomeW" to level1IncomeW,
+                        "hourlyIncomeW" to initialHourlyIncomeW,
                         "marketplaceStatus" to "NONE",
                         "lastIncomeCalculatedAt" to now,
                         "createdAt" to now,
@@ -1376,7 +1424,7 @@ class WorldlotRepository(
                     profileRef,
                     mapOf(
                         "ownedParcelsCount" to (curCount + 1L),
-                        "totalHourlyIncomeW" to round2(curIncome + level1IncomeW),
+                        "totalHourlyIncomeW" to round2(curIncome + initialHourlyIncomeW),
                         "updatedAt" to now
                     )
                 )
@@ -1418,7 +1466,9 @@ class WorldlotRepository(
     suspend fun upgradeParcelDirect(
         parcelId: String,
         levels: List<CivilizationLevelConfig>,
-        language: AppLanguage
+        language: AppLanguage,
+        geoZones: List<GeoZoneConfig> = EconomyConfig.defaultGeoZones,
+        standardAreaSqM: Double = EconomyConfig.DEFAULT_STANDARD_PARCEL_AREA_SQM
     ): Result<Int> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         if (parcelId.isBlank()) return Result.failure(IllegalArgumentException("MISSING_PARCEL_ID"))
@@ -1442,18 +1492,37 @@ class WorldlotRepository(
                 if (curLevel >= 20L) throw IllegalStateException("MAX_LEVEL")
 
                 val targetLevel = curLevel + 1L
+                val curCfg = levels.firstOrNull { it.level == curLevel }
+                    ?: EconomyConfig.defaultCivilizationLevels.firstOrNull { it.level == curLevel }
+                    ?: EconomyConfig.defaultCivilizationLevels.first()
                 val nextCfg = levels.firstOrNull { it.level == targetLevel }
                     ?: EconomyConfig.defaultCivilizationLevels.first { it.level == targetLevel }
                 val costW = nextCfg.upgradeCostW
                 val balance = wSnap.getDouble("balanceW") ?: 0.0
                 if (balance < costW) throw IllegalStateException("INSUFFICIENT_FUNDS")
 
+                val geom = ParcelGeometry(
+                    northLat = pSnap.getDouble("northLat") ?: 0.0,
+                    southLat = pSnap.getDouble("southLat") ?: 0.0,
+                    eastLng = pSnap.getDouble("eastLng") ?: 0.0,
+                    westLng = pSnap.getDouble("westLng") ?: 0.0
+                )
+                val areaSqM = pSnap.getDouble("areaSqMeters") ?: GeoMath.computeGeodesicAreaSqMeters(geom)
                 val curParcelIncome = pSnap.getDouble("hourlyIncomeW") ?: 0.0
                 val curPurchasePrice = pSnap.getDouble("purchasePriceW") ?: 200.0
                 val curGameValue = pSnap.getDouble("currentGameValueW") ?: curPurchasePrice
                 val locationName = pSnap.getString("locationName") ?: "Terra"
                 val curTotalIncome = prSnap.getDouble("totalHourlyIncomeW") ?: 0.0
-                val incomeDelta = nextCfg.hourlyIncomeW - curParcelIncome
+                val nextDynamicIncomeW = DynamicGeoPricing.resolveUpgradeIncomeW(
+                    geometry = geom,
+                    areaSqMeters = areaSqM,
+                    currentHourlyIncomeW = curParcelIncome,
+                    currentLevelBaseIncomeW = curCfg.hourlyIncomeW,
+                    nextLevelBaseIncomeW = nextCfg.hourlyIncomeW,
+                    geoZones = geoZones,
+                    standardAreaSqM = standardAreaSqM
+                )
+                val incomeDelta = nextDynamicIncomeW - curParcelIncome
                 val newValue = maxOf(curGameValue, round2(curPurchasePrice * nextCfg.valueMultiplier))
                 val now = FieldValue.serverTimestamp()
 
@@ -1468,7 +1537,7 @@ class WorldlotRepository(
                     parcelRef,
                     mapOf(
                         "civilizationLevel" to targetLevel,
-                        "hourlyIncomeW" to nextCfg.hourlyIncomeW,
+                        "hourlyIncomeW" to nextDynamicIncomeW,
                         "currentGameValueW" to newValue,
                         "updatedAt" to now
                     )
