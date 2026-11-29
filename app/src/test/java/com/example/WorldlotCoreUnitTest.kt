@@ -139,6 +139,87 @@ class WorldlotCoreUnitTest {
     }
 
     @Test
+    fun dynamicGeoPricing_settlementTypeBoostsStreetReverseGeocode() {
+        val sampleBox = GeoMath.buildParcelFromCenterAndDimensions(44.4949, 11.3426, 500.0, 500.0)
+        val cityStreet = DynamicGeoPricing.evaluate(
+            geometry = sampleBox,
+            placeSignal = OsmPlaceSignal(
+                displayName = "Via Indipendenza, Bologna, Italia",
+                shortName = "Bologna, Italia",
+                category = "highway",
+                type = "residential",
+                importance = 0.35,
+                settlementType = "city"
+            )
+        )
+        val ruralTrack = DynamicGeoPricing.evaluate(
+            geometry = sampleBox,
+            placeSignal = OsmPlaceSignal(
+                displayName = "Strada rurale",
+                shortName = "Campagna",
+                category = "landuse",
+                type = "farmland",
+                importance = 0.05
+            )
+        )
+        assertTrue(cityStreet.multiplier > ruralTrack.multiplier)
+        assertTrue(cityStreet.priceW > ruralTrack.priceW)
+        assertTrue(cityStreet.hourlyIncomeW > ruralTrack.hourlyIncomeW)
+    }
+
+    @Test
+    fun dynamicGeoPricing_googleMapsPoiAndElevationShapeValuePriceAndIncome() {
+        val sameArea = GeoMath.buildParcelFromCenterAndDimensions(45.4642, 9.1900, 1000.0, 1000.0)
+        val denseHub = DynamicGeoPricing.evaluate(
+            geometry = sameArea,
+            placeSignal = OsmPlaceSignal(
+                displayName = "Milano Duomo",
+                shortName = "Milano",
+                category = "place",
+                type = "city",
+                settlementType = "city",
+                dataSource = "Google Maps",
+                googlePlaceTypes = listOf("locality", "shopping_mall", "transit_station"),
+                googleLocationType = "ROOFTOP",
+                nearbyPoiCount = 20,
+                nearbyTotalRatings = 15_000,
+                nearbyAvgRating = 4.6,
+                transitHubCount = 5,
+                commercialPoiCount = 10,
+                tourismPoiCount = 6,
+                elevationMeters = 122.0
+            )
+        )
+        val highAltitudeLowPoi = DynamicGeoPricing.evaluate(
+            geometry = sameArea,
+            placeSignal = OsmPlaceSignal(
+                displayName = "Passo Alpino",
+                shortName = "Passo Alpino",
+                category = "natural",
+                type = "peak",
+                settlementType = "",
+                dataSource = "Google Maps",
+                googlePlaceTypes = listOf("natural_feature"),
+                nearbyPoiCount = 1,
+                nearbyTotalRatings = 12,
+                transitHubCount = 0,
+                commercialPoiCount = 0,
+                tourismPoiCount = 1,
+                elevationMeters = 2850.0
+            )
+        )
+
+        assertTrue(denseHub.priceW > highAltitudeLowPoi.priceW)
+        assertTrue(denseHub.estimatedValueW > highAltitudeLowPoi.estimatedValueW)
+        assertTrue(denseHub.hourlyIncomeW > highAltitudeLowPoi.hourlyIncomeW)
+        assertTrue("High-demand city should have distinct estimatedValueW > priceW", denseHub.estimatedValueW > denseHub.priceW)
+        assertTrue("Lv.1 hourly income must stay <= 24.5 for rules compliance", denseHub.hourlyIncomeW <= 24.5)
+        assertTrue(denseHub.dataSourceLabel.contains("Google Maps"))
+        assertTrue(denseHub.dataSourceLabel.contains("20 POI"))
+        assertTrue(denseHub.dataSourceLabel.contains("122m"))
+    }
+
+    @Test
     fun i18n_defaultIsItalianAndBothLanguagesPopulated() {
         assertEquals(AppLanguage.ITALIAN, AppLanguage.DEFAULT)
         val it = stringsFor(AppLanguage.ITALIAN)

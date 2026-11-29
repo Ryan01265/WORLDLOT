@@ -24,6 +24,15 @@ function boxesOverlap(a, b) {
   return !(a.eastLng <= b.westLng || b.eastLng <= a.westLng || a.northLat <= b.southLat || b.northLat <= a.southLat);
 }
 
+function computeDynamicHourlyIncomeW(areaSqMeters, levelBaseIncomeW, standardAreaSqM, geoMultiplier) {
+  const safeStd = Math.max(1000, standardAreaSqM || DEFAULT_STANDARD_AREA_SQM);
+  const ratio = Math.min(4.0, Math.max(0.05, areaSqMeters / safeStd));
+  const areaScale = Math.min(2.05, Math.max(0.65, 0.65 + ratio * 0.35));
+  const zoneFactor = Math.min(4.0, Math.max(0.60, geoMultiplier || 1.0));
+  const raw = Math.max(0.1, levelBaseIncomeW || 1.0) * zoneFactor * areaScale;
+  return Math.min(1400.0, Math.max(0.50, Number(raw.toFixed(2))));
+}
+
 async function authenticate(req) {
   const header = req.headers.authorization || "";
   if (!header.startsWith("Bearer ")) {
@@ -84,6 +93,12 @@ exports.purchaseParcel = onRequest({ cors: true }, async (req, res) => {
     const rawPriceW = (areaSqMeters / standardAreaSqM) * basePriceW * safeGeoMultiplier;
     const priceW = Math.max(1.0, Number(rawPriceW.toFixed(2)));
     const level1 = await getLevelConfig(1);
+    const dynamicHourlyIncomeW = computeDynamicHourlyIncomeW(
+      areaSqMeters,
+      level1.hourlyIncomeW,
+      standardAreaSqM,
+      safeGeoMultiplier
+    );
 
     const existingParcelsSnap = await db.collection("parcels")
       .where("southLat", "<", northLat)
@@ -129,7 +144,7 @@ exports.purchaseParcel = onRequest({ cors: true }, async (req, res) => {
         civilizationLevel: 1,
         purchasePriceW: priceW,
         currentGameValueW: priceW,
-        hourlyIncomeW: level1.hourlyIncomeW,
+        hourlyIncomeW: dynamicHourlyIncomeW,
         marketplaceStatus: "NONE",
         lastIncomeCalculatedAt: now,
         createdAt: now,
@@ -138,7 +153,7 @@ exports.purchaseParcel = onRequest({ cors: true }, async (req, res) => {
 
       tx.update(profileRef, {
         ownedParcelsCount: FieldValue.increment(1),
-        totalHourlyIncomeW: FieldValue.increment(level1.hourlyIncomeW),
+        totalHourlyIncomeW: FieldValue.increment(dynamicHourlyIncomeW),
         updatedAt: now,
       });
 
@@ -192,15 +207,20 @@ exports.upgradeParcel = onRequest({ cors: true }, async (req, res) => {
       if (parcel.ownerId !== uid) throw new Error("NOT_OWNER");
       if (parcel.civilizationLevel >= 20) throw new Error("MAX_LEVEL");
 
-      const nextLevel = parcel.civilizationLevel + 1;
+      const curLevel = parcel.civilizationLevel || 1;
+      const nextLevel = curLevel + 1;
+      const curCfg = await getLevelConfig(curLevel);
       const nextCfg = await getLevelConfig(nextLevel);
       const costW = nextCfg.upgradeCostW;
       const balance = walletSnap.data().balanceW || 0;
       if (balance < costW) throw new Error("INSUFFICIENT_FUNDS");
 
-      const newIncome = nextCfg.hourlyIncomeW;
+      const currentHourly = parcel.hourlyIncomeW || curCfg.hourlyIncomeW || 1.0;
+      const curBase = Math.max(0.1, curCfg.hourlyIncomeW || 1.0);
+      const ratio = Math.min(8.2, Math.max(0.5, currentHourly / curBase));
+      const newIncome = Math.min(1400.0, Math.max(currentHourly + 0.05, Number((nextCfg.hourlyIncomeW * ratio).toFixed(2))));
       const incomeDelta = Number((newIncome - (parcel.hourlyIncomeW || 0)).toFixed(2));
-      const newValue = Number(((parcel.purchasePriceW || 200) * nextCfg.valueMultiplier).toFixed(2));
+      const newValue = Math.max(parcel.currentGameValueW || 0, Number(((parcel.purchasePriceW || 200) * nextCfg.valueMultiplier).toFixed(2)));
 
       tx.update(walletRef, {
         balanceW: Number((balance - costW).toFixed(2)),

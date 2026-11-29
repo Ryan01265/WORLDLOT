@@ -36,4 +36,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLocalOnboardingSeen(seen: Boolean) {
         context.worldlotDataStore.edit { it[keyLocalOnboarding] = seen }
     }
+
+    suspend fun resetForCleanStart() {
+        context.worldlotDataStore.edit { it.clear() }
+    }
 }

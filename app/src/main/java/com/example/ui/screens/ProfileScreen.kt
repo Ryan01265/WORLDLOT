@@ -19,9 +19,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,7 +56,8 @@ import java.util.Locale
 @Composable
 fun ProfileScreen(
     uiState: WorldlotUiState,
-    onUpdateUsername: (String, (Boolean) -> Unit) -> Unit
+    onUpdateUsername: (String, (Boolean) -> Unit) -> Unit,
+    onRefreshBots: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
@@ -176,6 +179,23 @@ fun ProfileScreen(
 
             item {
                 GameSectionHeader(title = strings.publicRankingTitle)
+            }
+
+            if (uiState.playerDirectory.none { it.uid.startsWith("bot_") }) {
+                item {
+                    OutlinedButton(
+                        onClick = onRefreshBots,
+                        enabled = !uiState.isActionRunning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_refresh_bots_button")
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.refreshMarketplaceAndBots)
+                    }
+                }
             }
 
             itemsIndexed(uiState.playerDirectory, key = { _, p -> p.uid }) { index, player ->

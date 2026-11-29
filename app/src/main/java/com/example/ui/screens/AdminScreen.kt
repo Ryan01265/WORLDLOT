@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.core.bots.BotSimulation
 import com.example.core.economy.EconomyConfig
 import com.example.core.geo.GeoMath
 import com.example.core.i18n.LocalStrings
@@ -71,13 +72,15 @@ fun AdminScreen(
     onAdjustUserWallet: (String, Double, String) -> Unit,
     onUpdateGeoZone: (GeoZoneConfig) -> Unit,
     onSeedBots: () -> Unit,
-    onRunBotTurn: () -> Unit
+    onRunBotTurn: () -> Unit,
+    onHardReset: () -> Unit
 ) {
     val strings = LocalStrings.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var adjustTargetUser by remember { mutableStateOf<UserProfile?>(null) }
     var adjustDeltaText by remember { mutableStateOf("500") }
     var adjustReasonText by remember { mutableStateOf("") }
+    var showHardResetDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isServerAdmin) {
         if (uiState.isServerAdmin) onRefreshAdminData()
@@ -240,7 +243,7 @@ fun AdminScreen(
                                 ) {
                                     AdminStatBox(
                                         label = strings.adminTabUsers,
-                                        value = "$activeBotsCount / 10",
+                                        value = "$activeBotsCount / ${BotSimulation.bots.size}",
                                         color = VioletAccent,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -574,6 +577,32 @@ fun AdminScreen(
             },
             dismissButton = {
                 TextButton(onClick = { adjustTargetUser = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
+    if (showHardResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showHardResetDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(strings.adminHardResetDialogTitle) },
+            text = { Text(strings.adminHardResetDialogBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHardResetDialog = false
+                        onHardReset()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_hard_reset_button")
+                ) {
+                    Text(strings.adminHardResetConfirm, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHardResetDialog = false }) {
                     Text(strings.cancel)
                 }
             }

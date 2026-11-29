@@ -53,11 +53,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -181,7 +185,7 @@ private fun AuthenticatedWorldlotApp(
                 val dbId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
                 WorldlotViewModel(
-                    repository = WorldlotRepository(db),
+                    repository = WorldlotRepository(db, Firebase.auth, settingsRepository),
                     settingsRepository = settingsRepository,
                     geocodingClient = GeocodingClient(),
                     cloudFunctionsClient = CloudFunctionsClient(),
@@ -190,6 +194,19 @@ private fun AuthenticatedWorldlotApp(
             }
         }
     )
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeStrings = stringsFor(uiState.activeLanguage)
@@ -257,6 +274,7 @@ private fun MainWorldlotShell(
             "ADMIN_SEEDED" -> "✓"
             "BOTS_SEEDED" -> "${strings.adminSeedBotsButton} ✓"
             "BOT_TURN_DONE" -> "${strings.adminRunBotTurnButton} ✓"
+            "MARKET_REFRESHED" -> "${strings.refreshMarketplaceAndBots} ✓"
             "SETTING_SAVED", "LEVEL_SAVED" -> "${strings.saveSettingButton} ✓"
             else -> code
         }
@@ -516,7 +534,8 @@ private fun MainWorldlotShell(
                                 onFocusOnMap = { parcelId ->
                                     viewModel.focusParcelOnMap(parcelId)
                                     navigateSingleTop(WorldlotRoutes.WORLD_MAP)
-                                }
+                                },
+                                onRefreshBots = { viewModel.refreshMarketplaceAndBots() }
                             )
                         }
                         composable(WorldlotRoutes.WALLET) {
@@ -525,7 +544,8 @@ private fun MainWorldlotShell(
                         composable(WorldlotRoutes.PROFILE) {
                             ProfileScreen(
                                 uiState = uiState,
-                                onUpdateUsername = { name, cb -> viewModel.updateUsername(name, cb) }
+                                onUpdateUsername = { name, cb -> viewModel.updateUsername(name, cb) },
+                                onRefreshBots = { viewModel.refreshMarketplaceAndBots() }
                             )
                         }
                         composable(WorldlotRoutes.SETTINGS) {
@@ -559,7 +579,8 @@ private fun MainWorldlotShell(
                                 },
                                 onUpdateGeoZone = { zone -> viewModel.adminUpdateGeoZone(zone) },
                                 onSeedBots = { viewModel.adminSeedBots() },
-                                onRunBotTurn = { viewModel.adminRunBotTurn() }
+                                onRunBotTurn = { viewModel.adminRunBotTurn() },
+                                onHardReset = { viewModel.adminHardResetAllData() }
                             )
                         }
                     }

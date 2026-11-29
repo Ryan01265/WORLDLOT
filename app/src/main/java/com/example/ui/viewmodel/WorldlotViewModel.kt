@@ -104,6 +104,12 @@ data class WorldlotUiState(
 
     val shouldShowOnboarding: Boolean
         get() = userProfile != null && !userProfile.onboardingCompleted && !localPreferences.localOnboardingSeen
+
+    val marketTrend: EconomyConfig.MarketEconomicTrend
+        get() = EconomyConfig.computeMarketEconomicTrend(
+            totalParcelsCount = allParcels.size,
+            activeListingsCount = listings.count { it.status == "ACTIVE" }
+        )
 }
 
 private data class LocalInteractionState(
@@ -267,6 +273,41 @@ class WorldlotViewModel(
                 }
                 loadAdminData()
                 startBotSimulationLoop()
+            } else {
+                val starterRes = repository.ensureStarterBotsSeededIfMissing(isAdmin = false)
+                if (starterRes.isFailure) {
+                    val errMsg = starterRes.exceptionOrNull()?.localizedMessage ?: "Bot seeding error"
+                    Log.w("WorldlotVM", "Starter bot seed failed: $errMsg")
+                }
+            }
+        }
+    }
+
+    fun refreshMarketplaceAndBots() {
+        val isAdmin = uiState.value.isServerAdmin
+        val lang = uiState.value.activeLanguage
+        viewModelScope.launch {
+            _localState.update { it.copy(isActionRunning = true) }
+            val res = if (isAdmin) {
+                repository.adminEnsureSeededIfMissing().map { 1 }
+                    .let { ensureRes ->
+                        if (ensureRes.isSuccess) {
+                            repository.adminRunBotTurn(lang)
+                        } else {
+                            ensureRes
+                        }
+                    }
+            } else {
+                repository.ensureStarterBotsSeededIfMissing(isAdmin = false)
+            }
+            if (isAdmin && res.isSuccess) {
+                loadAdminData()
+            }
+            _localState.update {
+                it.copy(
+                    isActionRunning = false,
+                    snackbarMessage = if (res.isSuccess) "MARKET_REFRESHED" else (res.exceptionOrNull()?.localizedMessage ?: "Error")
+                )
             }
         }
     }
@@ -275,11 +316,41 @@ class WorldlotViewModel(
         botLoopJob?.cancel()
         botLoopJob = viewModelScope.launch {
             while (isActive) {
-                delay(120_000L)
+                delay(300_000L)
                 val res = repository.adminRunBotTurn(uiState.value.activeLanguage)
                 if (res.isSuccess) {
                     loadAdminData()
                 }
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        viewModelScope.launch {
+            val isAdmin = uiState.value.isServerAdmin
+            val lang = uiState.value.activeLanguage
+            if (isAdmin) {
+                repository.adminEnsureSeededIfMissing()
+                repository.adminAddNewDailyBotIfDue(lang)
+                repository.adminPruneExcessBotsIfDue()
+                repository.adminRunBotTurn(lang)
+                loadAdminData()
+            }
+        }
+    }
+
+    fun adminHardResetAllData() {
+        viewModelScope.launch {
+            _localState.update { it.copy(isActionRunning = true) }
+            val res = repository.adminHardResetAllData()
+            _localState.update {
+                it.copy(
+                    isActionRunning = false,
+                    snackbarMessage = if (res.isSuccess) "HARD_RESET_SUCCESS" else (res.exceptionOrNull()?.localizedMessage ?: "Hard reset error")
+                )
+            }
+            if (res.isSuccess) {
+                retryInitialization()
             }
         }
     }
@@ -374,7 +445,9 @@ class WorldlotViewModel(
                     standardAreaSqM = current.standardParcelAreaSqM,
                     geoMultiplier = geoMultiplier,
                     level1IncomeW = level1IncomeW,
-                    language = current.activeLanguage
+                    language = current.activeLanguage,
+                    placeSignal = current.resolvedPlaceSignal,
+                    geoZones = current.geoZones
                 )
                 handleDirectResult(directRes, "PARCEL_PURCHASED")
             } else {

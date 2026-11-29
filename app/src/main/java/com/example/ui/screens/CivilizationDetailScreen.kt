@@ -87,6 +87,17 @@ fun CivilizationDetailScreen(
                 val nextCfg = uiState.civilizationLevels
                     .firstOrNull { it.level == parcel.civilizationLevel + 1 }
                 val levelColor = EconomyConfig.parseColor(currentCfg.colorHex)
+                val parcelZoneEval = DynamicGeoPricing.evaluate(
+                    geometry = parcel.toGeometry(),
+                    basePricePerKm2W = uiState.baseReferencePriceW,
+                    standardAreaSqM = uiState.standardParcelAreaSqM,
+                    geoZones = uiState.geoZones,
+                    fallbackLocationName = parcel.locationName,
+                    baseHourlyIncomeW = currentCfg.hourlyIncomeW
+                )
+                val isUnmigratedFlat = kotlin.math.abs(parcel.hourlyIncomeW - currentCfg.hourlyIncomeW) < 0.01 &&
+                    kotlin.math.abs(parcelZoneEval.hourlyIncomeW - currentCfg.hourlyIncomeW) > 0.01
+                val effectiveCurrentIncomeW = if (isUnmigratedFlat) parcelZoneEval.hourlyIncomeW else parcel.hourlyIncomeW
 
                 item {
                     WorldlotCard(
@@ -153,7 +164,7 @@ fun CivilizationDetailScreen(
                         ) {
                             Column {
                                 Text(strings.currentIncomeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                WAmountText(amountW = parcel.hourlyIncomeW, color = SuccessGreen)
+                                WAmountText(amountW = effectiveCurrentIncomeW, color = SuccessGreen)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(strings.currentValueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -166,7 +177,7 @@ fun CivilizationDetailScreen(
                             val projectedNextIncomeW = DynamicGeoPricing.resolveUpgradeIncomeW(
                                 geometry = parcel.toGeometry(),
                                 areaSqMeters = parcel.areaSqMeters,
-                                currentHourlyIncomeW = parcel.hourlyIncomeW,
+                                currentHourlyIncomeW = effectiveCurrentIncomeW,
                                 currentLevelBaseIncomeW = currentCfg.hourlyIncomeW,
                                 nextLevelBaseIncomeW = nextCfg.hourlyIncomeW,
                                 geoZones = uiState.geoZones,
@@ -239,9 +250,29 @@ fun CivilizationDetailScreen(
                     uiState.civilizationLevels.firstOrNull { it.level == p.civilizationLevel }
                 }
                 val displayedIncomeW = if (parcel != null && parcelCurrentCfg != null) {
-                    val ratio = (parcel.hourlyIncomeW / parcelCurrentCfg.hourlyIncomeW.coerceAtLeast(0.1))
-                        .coerceIn(0.60, 8.20)
-                    kotlin.math.round((lvl.hourlyIncomeW * ratio) * 100.0) / 100.0
+                    val parcelEval = DynamicGeoPricing.evaluate(
+                        geometry = parcel.toGeometry(),
+                        basePricePerKm2W = uiState.baseReferencePriceW,
+                        standardAreaSqM = uiState.standardParcelAreaSqM,
+                        geoZones = uiState.geoZones,
+                        fallbackLocationName = parcel.locationName,
+                        baseHourlyIncomeW = parcelCurrentCfg.hourlyIncomeW
+                    )
+                    val zoneIncomeForLevel = EconomyConfig.estimateParcelHourlyIncomeW(
+                        areaSqMeters = parcel.areaSqMeters,
+                        levelBaseIncomeW = lvl.hourlyIncomeW,
+                        standardAreaSqMeters = uiState.standardParcelAreaSqM,
+                        geoMultiplier = parcelEval.multiplier
+                    )
+                    val isUnmigratedFlat = kotlin.math.abs(parcel.hourlyIncomeW - parcelCurrentCfg.hourlyIncomeW) < 0.01 &&
+                        kotlin.math.abs(parcelEval.hourlyIncomeW - parcelCurrentCfg.hourlyIncomeW) > 0.01
+                    if (isUnmigratedFlat) {
+                        zoneIncomeForLevel
+                    } else {
+                        val ratio = (parcel.hourlyIncomeW / parcelCurrentCfg.hourlyIncomeW.coerceAtLeast(0.1))
+                            .coerceIn(0.60, 8.20)
+                        kotlin.math.round((lvl.hourlyIncomeW * ratio) * 100.0) / 100.0
+                    }
                 } else {
                     lvl.hourlyIncomeW
                 }

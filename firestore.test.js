@@ -544,11 +544,11 @@ test("Admin can seed bot players, wallets, parcels, listings, and leaderboard pr
   const now = new Date(Date.now() - 1000);
   const botUid = "bot_marco_94";
 
-  // Regular player cannot seed a bot user/wallet/profile
+  // Regular player cannot seed arbitrary non-bot users or forge high starter bot stats
   await assertFails(
-    regularDb.collection("users").doc(botUid).set({
-      uid: botUid,
-      username: "MarcoV_94",
+    regularDb.collection("users").doc("fake_player_1").set({
+      uid: "fake_player_1",
+      username: "FakeUser",
       avatarUrl: "",
       preferredLanguage: "it",
       role: "player",
@@ -562,8 +562,8 @@ test("Admin can seed bot players, wallets, parcels, listings, and leaderboard pr
       uid: botUid,
       username: "MarcoV_94",
       avatarUrl: "",
-      ownedParcelsCount: 3,
-      totalHourlyIncomeW: 9.4,
+      ownedParcelsCount: 50,
+      totalHourlyIncomeW: 9999.0,
       createdAt: now,
       updatedAt: now,
     })
@@ -644,3 +644,224 @@ test("Admin can seed bot players, wallets, parcels, listings, and leaderboard pr
     })
   );
 });
+
+test("Any verified player can safely seed canonical starter bots once and buy their listings", async () => {
+  const mixedCaseAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "Ryanlabidi5@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const regularDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+  const botUid = "bot_elena_sky";
+  const parcelId = "bot_p_venezia_1";
+  const listingId = "bot_l_venezia_1";
+
+  // Mixed-case verified admin passes isAdmin()
+  await assertSucceeds(
+    mixedCaseAdminDb.collection("gameSettings").doc("standard_parcel_area_sqm").set({
+      key: "standard_parcel_area_sqm",
+      value: "1000000.0",
+      description: "Standard area",
+      updatedAt: now,
+    })
+  );
+
+  // Regular player initializes their own account & wallet (1000 W)
+  await assertSucceeds(
+    regularDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "Alice",
+      preferredLanguage: "it",
+      role: "player",
+      onboardingCompleted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    regularDb.collection("playerProfiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "Alice",
+      ownedParcelsCount: 0,
+      totalHourlyIncomeW: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    regularDb.collection("wallets").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      balanceW: 1000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular player CANNOT inflate a bot wallet beyond cap or impersonate non-bot user
+  await assertFails(
+    regularDb.collection("wallets").doc(botUid).set({
+      userId: botUid,
+      balanceW: 50000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    regularDb.collection("users").doc("fake_user_99").set({
+      uid: "fake_user_99",
+      username: "Hacker",
+      avatarUrl: "",
+      preferredLanguage: "it",
+      role: "player",
+      onboardingCompleted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular player CAN seed canonical starter bot atomically
+  const starterBatch = regularDb.batch();
+  starterBatch.set(regularDb.collection("users").doc(botUid), {
+    uid: botUid,
+    username: "ElenaSky",
+    avatarUrl: "",
+    preferredLanguage: "it",
+    role: "player",
+    onboardingCompleted: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  starterBatch.set(regularDb.collection("wallets").doc(botUid), {
+    userId: botUid,
+    balanceW: 1920.0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  starterBatch.set(regularDb.collection("parcels").doc(parcelId), {
+    ownerId: botUid,
+    ownerUsername: "ElenaSky",
+    northLat: 45.4362,
+    southLat: 45.4322,
+    eastLng: 12.3418,
+    westLng: 12.3358,
+    areaSqMeters: 225000.0,
+    locationName: "Venezia San Marco",
+    civilizationLevel: 4,
+    purchasePriceW: 96.75,
+    currentGameValueW: 212.85,
+    hourlyIncomeW: 3.45,
+    marketplaceStatus: "LISTED",
+    lastIncomeCalculatedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+  starterBatch.set(regularDb.collection("listings").doc(listingId), {
+    parcelId: parcelId,
+    sellerId: botUid,
+    sellerUsername: "ElenaSky",
+    locationName: "Venezia San Marco",
+    areaSqMeters: 225000.0,
+    civilizationLevel: 4,
+    hourlyIncomeW: 3.45,
+    askingPriceW: 223.49,
+    status: "ACTIVE",
+    createdAt: now,
+    updatedAt: now,
+  });
+  starterBatch.set(regularDb.collection("playerProfiles").doc(botUid), {
+    uid: botUid,
+    username: "ElenaSky",
+    avatarUrl: "",
+    ownedParcelsCount: 1,
+    totalHourlyIncomeW: 3.45,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(starterBatch.commit());
+
+  // Regular player CANNOT overwrite existing bot profile
+  await assertFails(
+    regularDb.collection("playerProfiles").doc(botUid).update({
+      ownedParcelsCount: 99,
+      totalHourlyIncomeW: 999,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Regular player CAN atomically buy the bot's active listing (Buy Now)
+  const tBuy = new Date(Date.now() - 300);
+  const buyBatch = regularDb.batch();
+  buyBatch.update(regularDb.collection("listings").doc(listingId), { status: "SOLD", updatedAt: tBuy });
+  buyBatch.update(regularDb.collection("parcels").doc(parcelId), {
+    ownerId: ALICE_UID,
+    ownerUsername: "Alice",
+    marketplaceStatus: "NONE",
+    purchasePriceW: 223.49,
+    updatedAt: tBuy,
+  });
+  buyBatch.update(regularDb.collection("wallets").doc(ALICE_UID), {
+    balanceW: 776.51,
+    lastOpListingId: listingId,
+    updatedAt: tBuy,
+  });
+  buyBatch.update(regularDb.collection("wallets").doc(botUid), {
+    balanceW: 2143.49,
+    lastOpListingId: listingId,
+    updatedAt: tBuy,
+  });
+  buyBatch.update(regularDb.collection("playerProfiles").doc(ALICE_UID), {
+    ownedParcelsCount: 1,
+    totalHourlyIncomeW: 3.45,
+    lastOpListingId: listingId,
+    updatedAt: tBuy,
+  });
+  buyBatch.update(regularDb.collection("playerProfiles").doc(botUid), {
+    ownedParcelsCount: 0,
+    totalHourlyIncomeW: 0.0,
+    lastOpListingId: listingId,
+    updatedAt: tBuy,
+  });
+  buyBatch.set(regularDb.collection("transactions").doc("tx_alice_bot_buy"), {
+    userId: ALICE_UID,
+    parcelId: parcelId,
+    relatedListingId: listingId,
+    type: "PARCEL_PURCHASE",
+    amountW: -223.49,
+    description: "Venezia San Marco",
+    createdAt: tBuy,
+  });
+  buyBatch.set(regularDb.collection("transactions").doc("tx_bot_sale"), {
+    userId: botUid,
+    parcelId: parcelId,
+    relatedListingId: listingId,
+    type: "PARCEL_SALE",
+    amountW: 223.49,
+    description: "Venezia San Marco",
+    createdAt: tBuy,
+  });
+  buyBatch.set(regularDb.collection("notifications").doc("notif_alice_buy"), {
+    userId: ALICE_UID,
+    type: "PURCHASE_CONFIRMED",
+    title: "Territorio acquistato",
+    message: "Venezia San Marco (-223.49 W)",
+    read: false,
+    relatedId: listingId,
+    createdAt: tBuy,
+    updatedAt: tBuy,
+  });
+  buyBatch.set(regularDb.collection("notifications").doc("notif_bot_sale"), {
+    userId: botUid,
+    type: "SALE_CONFIRMED",
+    title: "Territorio venduto",
+    message: "Venezia San Marco (+223.49 W)",
+    read: false,
+    relatedId: listingId,
+    createdAt: tBuy,
+    updatedAt: tBuy,
+  });
+  await assertSucceeds(buyBatch.commit());
+});
+

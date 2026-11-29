@@ -34,9 +34,21 @@ service cloud.firestore {
           'email_verified' in request.auth.token &&
           request.auth.token.email_verified == true &&
           'email' in request.auth.token &&
-          request.auth.token.email == 'ryanlabidi5@gmail.com'
+          request.auth.token.email.lower() == 'ryanlabidi5@gmail.com'
         )
       );
+    }
+
+    function isStarterBotId(id) {
+      return id is string && id.matches('^bot_[a-z0-9_]+$');
+    }
+
+    function isStarterBotParcelId(id) {
+      return id is string && id.matches('^bot_p_[a-z0-9_]+$');
+    }
+
+    function isStarterBotListingId(id) {
+      return id is string && id.matches('^bot_l_[a-z0-9_]+$');
     }
 
     function isValidUserProfile(data) {
@@ -334,7 +346,13 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['uid', 'username', 'avatarUrl', 'preferredLanguage', 'role', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming()) && (
                          (isAdmin() && incoming().uid == userId) ||
-                         (isOwner(userId) && incoming().uid == request.auth.uid)
+                         (isOwner(userId) && incoming().uid == request.auth.uid) ||
+                         (
+                           isStarterBotId(userId) &&
+                           !exists(/databases/$(database)/documents/users/$(userId)) &&
+                           incoming().uid == userId &&
+                           incoming().onboardingCompleted == true
+                         )
                        );
 
       allow update: if isSignedIn() &&
@@ -368,6 +386,13 @@ service cloud.firestore {
                            incoming().uid == request.auth.uid &&
                            incoming().ownedParcelsCount == 0 &&
                            incoming().totalHourlyIncomeW == 0
+                         ) ||
+                         (
+                           isStarterBotId(userId) &&
+                           !exists(/databases/$(database)/documents/playerProfiles/$(userId)) &&
+                           incoming().uid == userId &&
+                           incoming().ownedParcelsCount <= 5 &&
+                           incoming().totalHourlyIncomeW <= 250.0
                          )
                        );
 
@@ -426,6 +451,11 @@ service cloud.firestore {
                            isOwner(userId) &&
                            incoming().userId == request.auth.uid &&
                            incoming().balanceW == 1000
+                         ) ||
+                         (
+                           isStarterBotId(userId) &&
+                           incoming().userId == userId &&
+                           incoming().balanceW <= 3000.0
                          )
                        );
 
@@ -520,6 +550,16 @@ service cloud.firestore {
                            incoming().hourlyIncomeW > 0 &&
                            incoming().hourlyIncomeW <= 25.0 &&
                            isValidParcelPurchaseDebit()
+                         ) ||
+                         (
+                           isStarterBotParcelId(parcelId) &&
+                           !exists(/databases/$(database)/documents/parcels/$(parcelId)) &&
+                           isStarterBotId(incoming().ownerId) &&
+                           incoming().civilizationLevel >= 1 &&
+                           incoming().civilizationLevel <= 10 &&
+                           incoming().purchasePriceW >= 1.0 &&
+                           incoming().hourlyIncomeW > 0 &&
+                           incoming().hourlyIncomeW <= 200.0
                          )
                        );
 
@@ -582,6 +622,16 @@ service cloud.firestore {
                            incoming().sellerId == request.auth.uid &&
                            incoming().status == 'ACTIVE' &&
                            get(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.ownerId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.marketplaceStatus == 'LISTED'
+                         ) ||
+                         (
+                           isStarterBotListingId(listingId) &&
+                           !exists(/databases/$(database)/documents/listings/$(listingId)) &&
+                           isStarterBotParcelId(incoming().parcelId) &&
+                           isStarterBotId(incoming().sellerId) &&
+                           incoming().status == 'ACTIVE' &&
+                           incoming().askingPriceW >= 1.0 &&
+                           getAfter(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.ownerId == incoming().sellerId &&
                            getAfter(/databases/$(database)/documents/parcels/$(incoming().parcelId)).data.marketplaceStatus == 'LISTED'
                          )
                        );

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
@@ -80,7 +81,8 @@ fun MarketplaceScreen(
     currentUserId: String,
     onBuyNow: (String) -> Unit,
     onCancelListing: (String) -> Unit,
-    onFocusOnMap: (String) -> Unit
+    onFocusOnMap: (String) -> Unit,
+    onRefreshBots: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -229,6 +231,22 @@ fun MarketplaceScreen(
                                 text = strings.noListingsAvailable,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (selectedTab == 0 && searchQuery.isBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = onRefreshBots,
+                                    enabled = !uiState.isActionRunning,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("market_refresh_bots_button")
+                                ) {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(strings.refreshMarketplaceAndBots)
+                                }
+                            }
                         }
                     }
                 } else {

@@ -18,10 +18,61 @@ object EconomyConfig {
     const val FALLBACK_MAP_STYLE_URL = "https://demotiles.maplibre.org/style.json"
     const val DEFAULT_CLOUD_FUNCTIONS_BASE_URL = "https://us-central1-gen-lang-client-0914861207.cloudfunctions.net"
 
+    const val GAME_EPOCH_VERSION = "v4_definitive_clean_reset"
     const val KEY_BASE_PRICE_W = "base_reference_price_w"
     const val KEY_STANDARD_AREA_SQM = "standard_parcel_area_sqm"
     const val KEY_MAP_STYLE_URL = "map_style_url"
     const val KEY_CLOUD_FUNCTIONS_URL = "cloud_functions_base_url"
+    const val KEY_GAME_EPOCH = "game_epoch_version"
+    const val KEY_BOTS_LAST_TICK_MS = "bots_last_tick_ms"
+    const val KEY_BOTS_LAST_DAILY_ADDITION_MS = "bots_last_daily_addition_ms"
+    const val KEY_BOTS_LAST_MONTHLY_PRUNE_MS = "bots_last_monthly_prune_ms"
+
+    data class MarketEconomicTrend(
+        val demandMultiplier: Double,
+        val timeCycleMultiplier: Double,
+        val combinedFactor: Double,
+        val trendPercentage: Int
+    ) {
+        fun label(language: AppLanguage): String {
+            val sign = if (trendPercentage >= 0) "+$trendPercentage%" else "$trendPercentage%"
+            return when {
+                trendPercentage >= 4 -> if (language == AppLanguage.ITALIAN) "Boom economico ($sign)" else "Economic Boom ($sign)"
+                trendPercentage <= -4 -> if (language == AppLanguage.ITALIAN) "Sconto mercato ($sign)" else "Market Discount ($sign)"
+                else -> if (language == AppLanguage.ITALIAN) "Mercato stabile ($sign)" else "Stable Market ($sign)"
+            }
+        }
+    }
+
+    fun computeMarketEconomicTrend(
+        nowMs: Long = System.currentTimeMillis(),
+        totalParcelsCount: Int = 30,
+        activeListingsCount: Int = 10
+    ): MarketEconomicTrend {
+        // 24h harmonic wave cycle (±6% cyclical fluctuation)
+        val dayPhase = (nowMs % 86_400_000L).toDouble() / 86_400_000L
+        val timeCycle = kotlin.math.sin(dayPhase * 2.0 * Math.PI) * 0.06
+        val timeMultiplier = 1.0 + timeCycle
+
+        // Scarcity vs Oversupply liquidity ratio
+        val safeTotal = totalParcelsCount.coerceAtLeast(1)
+        val marketRatio = activeListingsCount.toDouble() / safeTotal
+        val demandBonus = when {
+            marketRatio < 0.15 -> ((0.15 - marketRatio) * 0.8).coerceIn(0.0, 0.14)
+            marketRatio > 0.40 -> (-((marketRatio - 0.40) * 0.4)).coerceIn(-0.08, 0.0)
+            else -> 0.02
+        }
+        val demandMultiplier = 1.0 + demandBonus
+        val combined = (timeMultiplier * demandMultiplier).coerceIn(0.85, 1.25)
+        val pct = (round((combined - 1.0) * 100.0)).toInt()
+
+        return MarketEconomicTrend(
+            demandMultiplier = round(demandMultiplier * 100.0) / 100.0,
+            timeCycleMultiplier = round(timeMultiplier * 100.0) / 100.0,
+            combinedFactor = round(combined * 100.0) / 100.0,
+            trendPercentage = pct
+        )
+    }
 
     val defaultCivilizationLevels: List<CivilizationLevelConfig> = listOf(
         level(1, "Terreno Vergine", "Untamed Land", "#3B5998", 0.0, 1.0, 1.00),
@@ -89,6 +140,12 @@ object EconomyConfig {
             key = KEY_CLOUD_FUNCTIONS_URL,
             value = DEFAULT_CLOUD_FUNCTIONS_BASE_URL,
             description = "Endpoint Firebase Cloud Functions"
+        ),
+        GameSetting(
+            settingKey = KEY_GAME_EPOCH,
+            key = KEY_GAME_EPOCH,
+            value = GAME_EPOCH_VERSION,
+            description = "Versione epoch stato globale di gioco e reset pulito"
         )
     )
 

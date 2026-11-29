@@ -531,6 +531,9 @@ fun WorldMapScreen(
                                                 heightMeters = heightMeters
                                             )
                                         }
+                                        if (loc.placeSignal == null) {
+                                            onResolveLocation(loc.lat, loc.lng)
+                                        }
                                         onClearSearchResults()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -872,9 +875,9 @@ fun WorldMapScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = valuation.zoneName,
+                                    text = "${valuation.zoneName} • ${valuation.dataSourceLabel}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = CyanAccent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -922,12 +925,12 @@ fun WorldMapScreen(
                         Column {
                             Text(
                                 text = strings.surfaceAreaLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = GeoMath.formatArea(areaSqM, uiState.activeLanguage),
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = GameNumericFontFamily),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = GameNumericFontFamily),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -935,23 +938,37 @@ fun WorldMapScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = strings.hourlyIncomeLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = "+${EconomyConfig.formatW(valuation.hourlyIncomeW)}/h",
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = GameNumericFontFamily),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = GameNumericFontFamily),
                                 fontWeight = FontWeight.Bold,
                                 color = SuccessGreen
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = strings.estimatedValueLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            WAmountText(
+                                amountW = valuation.estimatedValueW,
+                                color = VioletAccent
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = strings.estimatedPriceLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            WAmountText(amountW = valuation.priceW, color = WarningAmber)
+                            WAmountText(
+                                amountW = valuation.priceW,
+                                color = WarningAmber
+                            )
                         }
                     }
 
